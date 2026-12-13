@@ -364,7 +364,12 @@ impl Workspace {
                     p.update(cx, |p, cx| p.show_exit(code, cx));
                 }
             }
-            UiMsg::Cwd(id, cwd) => self.set_pane_cwd(&id, &cwd, cx),
+            UiMsg::Cwd(id, cwd) => {
+                // The shell drew its prompt: a command queued for this pane
+                // (fan-out, squad) can be typed now, as v1.0.3 did.
+                self.flush_pending_command(&id);
+                self.set_pane_cwd(&id, &cwd, cx)
+            }
             UiMsg::Usage(u) => {
                 let id = u.pane_id.clone();
                 let text = crate::usage_badge::badge(&u);
