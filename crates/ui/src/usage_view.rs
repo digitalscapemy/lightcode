@@ -70,101 +70,21 @@ pub fn local_time(ms: f64) -> LocalTime {
     os::local(ms).unwrap_or_else(|| utc_time(ms))
 }
 
-#[cfg(windows)]
-mod os {
-    use super::{LocalTime, utc_time};
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct SystemTime {
-        year: u16,
-        month: u16,
-        day_of_week: u16,
-        day: u16,
-        hour: u16,
-        minute: u16,
-        second: u16,
-        millis: u16,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SystemTimeToTzSpecificLocalTime(tz: *const core::ffi::c_void, utc: *const SystemTime, local: *mut SystemTime) -> i32;
-    }
-
-    pub fn local(ms: f64) -> Option<LocalTime> {
-        let u = utc_time(ms);
-        let utc = SystemTime {
-            year: u16::try_from(u.year).ok()?,
-            month: u.month as u16,
-            day_of_week: u.weekday as u16,
-            day: u.day as u16,
-            hour: u.hour as u16,
-            minute: u.minute as u16,
-            second: u.second as u16,
-            millis: 0,
-        };
-        let mut out = SystemTime::default();
-        // SAFETY: both pointers are to live, properly laid out SYSTEMTIMEs;
-        // a null zone means the computer's current time zone.
-        let ok = unsafe { SystemTimeToTzSpecificLocalTime(core::ptr::null(), &utc, &mut out) };
-        (ok != 0).then(|| LocalTime {
-            year: i64::from(out.year),
-            month: u32::from(out.month),
-            day: u32::from(out.day),
-            weekday: u32::from(out.day_of_week),
-            hour: u32::from(out.hour),
-            minute: u32::from(out.minute),
-            second: u32::from(out.second),
-        })
-    }
-}
-
-#[cfg(unix)]
 mod os {
     use super::LocalTime;
-    use core::ffi::{c_char, c_int, c_long};
-
-    #[repr(C)]
-    struct Tm {
-        sec: c_int,
-        min: c_int,
-        hour: c_int,
-        mday: c_int,
-        mon: c_int,
-        year: c_int,
-        wday: c_int,
-        yday: c_int,
-        isdst: c_int,
-        gmtoff: c_long,
-        zone: *const c_char,
-    }
-
-    unsafe extern "C" {
-        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
-    }
+    use chrono::{Datelike, Local, TimeZone, Timelike};
 
     pub fn local(ms: f64) -> Option<LocalTime> {
-        let t = (ms / 1000.0).floor() as i64;
-        let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: core::ptr::null() };
-        // SAFETY: `t` and `tm` live for the call; localtime_r is reentrant.
-        let r = unsafe { localtime_r(&t, &mut tm) };
-        (!r.is_null()).then(|| LocalTime {
-            year: i64::from(tm.year) + 1900,
-            month: (tm.mon + 1) as u32,
-            day: tm.mday as u32,
-            weekday: tm.wday as u32,
-            hour: tm.hour as u32,
-            minute: tm.min as u32,
-            second: tm.sec as u32,
+        let t = Local.timestamp_millis_opt(ms as i64).single()?;
+        Some(LocalTime {
+            year: i64::from(t.year()),
+            month: t.month(),
+            day: t.day(),
+            weekday: t.weekday().num_days_from_sunday(),
+            hour: t.hour(),
+            minute: t.minute(),
+            second: t.second(),
         })
-    }
-}
-
-#[cfg(not(any(windows, unix)))]
-mod os {
-    pub fn local(_: f64) -> Option<super::LocalTime> {
-        None
     }
 }
 

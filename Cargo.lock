@@ -2755,6 +2755,7 @@ dependencies = [
 name = "lightcode-ui"
 version = "1.0.3"
 dependencies = [
+ "chrono",
  "futures",
  "getrandom 0.4.4",
  "gpui",
