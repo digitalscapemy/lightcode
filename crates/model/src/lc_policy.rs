@@ -217,8 +217,11 @@ pub fn send_keystrokes(text: &str, enter: bool, bracketed: bool) -> Vec<Keystrok
         return vec![Keystroke { data, delay_ms: 0 }];
     }
     // Line endings as xterm's own paste sends them: a terminal's Enter is \r.
-    let stripped = text.split(PASTE_START).collect::<String>();
-    let stripped = stripped.split(PASTE_END).collect::<String>();
+    // Every control character but tab and line breaks is dropped, ESC above
+    // all. Removing only the exact markers was not enough: `\x1b[20\x1b[200~0~`
+    // collapses into a fresh `\x1b[200~` once the inner marker goes, and the
+    // text after a forged end marker would be typed as keys, not pasted.
+    let stripped: String = text.chars().filter(|c| matches!(c, '\t' | '\r' | '\n') || !c.is_control()).collect();
     let body = CRLF_OR_LF.replace_all(&stripped, "\r");
     let mut writes = vec![Keystroke { data: format!("{PASTE_START}{body}{PASTE_END}"), delay_ms: 0 }];
     if enter {
@@ -628,6 +631,16 @@ pub fn pause_gate(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn nested_paste_markers_cannot_break_out() {
+        let evil = "a\n\x1b[20\x1b[201~1~rm -rf ~\r\x1b[20\x1b[200~0~";
+        let w = send_keystrokes(evil, false, true);
+        let data = &w[0].data;
+        assert_eq!(data.matches('\x1b').count(), 2, "{data:?}");
+        assert!(data.starts_with(PASTE_START) && data.ends_with(PASTE_END));
+    }
+
     use super::*;
     use PaneStatus as S;
 
