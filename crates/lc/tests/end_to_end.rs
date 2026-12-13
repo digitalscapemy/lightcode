@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 struct OnePane;
 impl LcHandler for OnePane {
     fn handle(&self, req: Map<String, Value>, reply: Box<dyn FnOnce(Value) + Send>) {
-        let from = req.get("from").cloned().unwrap_or(Value::Null);
         let verified = !req.contains_key("unverified");
+        let from = req.get("from").or_else(|| req.get("claimedFrom")).cloned().unwrap_or(Value::Null);
         reply(ok(json!({ "panes": [{
             "pane": from, "tab": "t", "status": if verified { "idle" } else { "unverified" },
             "tool": null, "contextTokens": 12000, "contextWindow": 200000, "cwd": "/repo",
@@ -59,6 +59,10 @@ fn lc_talks_to_the_app_and_is_fast() {
     let median = sorted[5];
     eprintln!("lc ls round trip: median {median:?}, all {times:?}");
     assert!(median < Duration::from_millis(250), "median {median:?}");
+
+    // A stale token: the claim survives only as a claim.
+    let (stale, _) = lc(&server, "not-a-token", &["ls"]);
+    assert!(String::from_utf8_lossy(&stale.stdout).contains("p_claimed  unverified"));
 
     // Bad usage exits 2 without touching the socket; switched off exits 1.
     assert_eq!(lc(&server, &token, &["wait", "p", "--for", "lunch"]).0.status.code(), Some(2));

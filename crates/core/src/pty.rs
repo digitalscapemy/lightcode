@@ -325,11 +325,10 @@ impl PtyManager {
         };
 
         let socket = self.lc_socket.read().unwrap().clone();
-        // Only where `lc` can be reached at all.
-        let token = match (&socket, self.tokens.read().unwrap().as_ref()) {
-            (Some(_), Some(t)) => Some(t.issue_token(&o.pane_id)),
-            _ => None,
-        };
+        // Every pane gets its token, switch on or off: a pane opened before the
+        // switch was turned on must still be able to prove which pane it is,
+        // since the server grants nothing on an unproven claim.
+        let token = self.tokens.read().unwrap().as_ref().map(|t| t.issue_token(&o.pane_id));
         let args = if cfg!(windows) { with_startup_shortcuts(&shell.args, &load_shortcuts(&shell_cfg.data_dir)) } else { shell.args.clone() };
         let path = current_path();
         let env = build_env(EnvInputs {

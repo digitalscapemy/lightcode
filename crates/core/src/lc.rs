@@ -114,23 +114,31 @@ pub fn parse_request(line: &str) -> Result<Map<String, Value>, String> {
 /// The client says which pane it is in, but anything that can reach the
 /// socket can say anything, and every rule about who may drive whom hangs off
 /// that answer. The token cannot be claimed: the app put it in one pane's
-/// environment and nowhere else, so a token it recognises names the caller,
-/// and whatever `from` arrived beside it is ignored.
+/// environment and nowhere else, so a token it recognises names the caller.
 ///
-/// No token, or one this app never issued, keeps the client's own `from` and
-/// says so with `unverified`: refusing would break an older client for no
-/// gain, since the request was always going to be answered on its word.
+/// Fail closed: `from` is set ONLY from a recognised token. A request without
+/// one keeps the pane it claims as `claimedFrom`, marked `unverified`, for
+/// display only (which `lc ls` row to star). Nothing may grant anything on
+/// `claimedFrom`: not a lead's rights, not crew membership, not approving.
+///
+/// The TS version kept an unproven `from` as `from` for older clients, and a
+/// non-strict crew took it at its word, so any process that could reach the
+/// socket could act as a crew's lead. The client now ships with the app and
+/// every pane is issued a token whether or not the switch was on when it
+/// opened, so a caller with a real claim can always prove it.
 ///
 /// The token never goes further than this: a secret that is not passed along
 /// cannot leak from anywhere else.
 pub fn resolve_caller(mut req: Map<String, Value>, pane_of_token: impl Fn(&str) -> Option<String>) -> Map<String, Value> {
     let token = req.remove("token");
     let from = req.remove("from");
-    req.remove("unverified"); // a client cannot vouch for itself
+    // The client cannot vouch for itself, either way.
+    req.remove("unverified");
+    req.remove("claimedFrom");
     if let Some(pane) = token.as_ref().and_then(Value::as_str).and_then(&pane_of_token) {
         req.insert("from".into(), Value::String(pane));
-    } else if let Some(Value::String(from)) = from {
-        req.insert("from".into(), Value::String(from));
+    } else if let Some(Value::String(claimed)) = from {
+        req.insert("claimedFrom".into(), Value::String(claimed));
         req.insert("unverified".into(), Value::Bool(true));
     }
     req
@@ -186,13 +194,18 @@ mod tests {
     }
 
     #[test]
-    fn without_a_known_token_from_is_kept_but_marked_a_claim() {
-        let r = resolve_caller(req(json!({"cmd":"ls","token":"stale","from":"p_1","unverified":false})), |_| None);
-        assert_eq!(r.get("from"), Some(&json!("p_1")));
+    fn without_a_known_token_there_is_no_from_only_a_marked_claim() {
+        let r = resolve_caller(req(json!({"cmd":"approve","token":"stale","from":"p_lead","unverified":false})), |_| None);
+        assert!(!r.contains_key("from"), "an unproven pane is never the caller");
+        assert_eq!(r.get("claimedFrom"), Some(&json!("p_lead")));
         assert_eq!(r.get("unverified"), Some(&json!(true)));
         assert!(!r.contains_key("token"));
+        // A client cannot plant a claim of its own beside a real token.
+        let v = resolve_caller(req(json!({"cmd":"ls","token":"t1","claimedFrom":"p_x"})), |_| Some("p_real".into()));
+        assert_eq!(v.get("from"), Some(&json!("p_real")));
+        assert!(!v.contains_key("claimedFrom"));
         let anon = resolve_caller(req(json!({"cmd":"ls","unverified":true})), |_| None);
-        assert!(!anon.contains_key("from") && !anon.contains_key("unverified"));
+        assert!(!anon.contains_key("from") && !anon.contains_key("unverified") && !anon.contains_key("claimedFrom"));
     }
 
     #[test]
