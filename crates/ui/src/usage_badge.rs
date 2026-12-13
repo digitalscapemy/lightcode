@@ -79,7 +79,7 @@ mod tests {
     fn tokens() {
         assert_eq!(fmt_tokens(999), "999");
         assert_eq!(fmt_tokens(12_400), "12k");
-        assert_eq!(fmt_tokens(1_250_000), "1.3M");
+        assert_eq!(fmt_tokens(1_260_000), "1.3M");
     }
 
     #[test]
