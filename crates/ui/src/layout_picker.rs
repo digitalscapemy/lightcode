@@ -195,28 +195,6 @@ impl Workspace {
         self.persist();
         cx.notify();
     }
-
-    /// Straighten every crew after panes left (a lead gone leaves its workers
-    /// unled), and show each pane its crew as it now stands.
-    fn settle_crews(&mut self, cx: &mut Context<Self>) {
-        let mut nodes: Vec<PaneNode> = self.store.state.tabs.iter().flat_map(|t| split_tree::pane_nodes(&t.layout).into_iter().cloned()).collect();
-        if model::crew::normalise_crews(&mut nodes) == 0 {
-            return;
-        }
-        for tab in &mut self.store.state.tabs {
-            for node in split_tree::pane_nodes_mut(&mut tab.layout) {
-                if let Some(fixed) = nodes.iter().find(|n| n.id == node.id)
-                    && fixed.crew != node.crew
-                {
-                    node.crew = fixed.crew.clone();
-                    if let Some(p) = self.panes.get(&node.id) {
-                        let crew = node.crew.clone();
-                        p.update(cx, |p, cx| p.set_crew(crew, cx));
-                    }
-                }
-            }
-        }
-    }
 }
 
 // ---------- the overflow question ----------
