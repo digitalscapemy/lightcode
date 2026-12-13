@@ -29,7 +29,7 @@ pub static CHANGELOG: &[ChangelogEntry] = &[
         notes: &[
             "Light Code is now a native app. Rebuilt from the ground up in Rust, with no web browser inside: it starts faster and uses a fraction of the memory (about 65 MB with four panes open).",
             "Your tabs, layouts, shortcuts and settings come with you. The first launch copies them from the previous version, which is left untouched.",
-            "Fan-out, Squad, the Orchestra panel and Mission Control are gone. The lc commands that served them (fan, spawn, events) go with them; ls, read, send, wait, ask, result, interrupt and close stay.",
+            "Fan-out, Squad, the Orchestra panel and Mission Control are gone. The lc commands that served them (fan, spawn, events, approve) go with them; ls, read, send, wait, ask, result, interrupt and close stay.",
             "Safer paths. A file dropped or pasted into a PowerShell pane whose name holds $, a backtick or curly quotes can no longer run anything.",
             "Safer lc send. Text sent to a pane can no longer end a paste early and be typed as keys.",
         ],

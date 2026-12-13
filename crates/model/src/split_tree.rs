@@ -118,9 +118,67 @@ pub fn remove_pane(root: LayoutNode, target_id: &str) -> Option<LayoutNode> {
     Some(result)
 }
 
+/// Carry what an old pane node remembered onto the node replacing it.
+///
+/// Reshaping a tab builds a fresh tree from a preset, and the preset knows only
+/// pane ids. Everything else on the old node (its title, its folder, its agent)
+/// has to be carried across by hand, and a hand-written version that copied
+/// `cwd` and `name` and nothing more once lost a field on every reshape.
+///
+/// Everything except identity is carried, rather than a list of known fields:
+/// the destructure below names every field with no `..`, so a field added to
+/// PaneNode is a compile error until it is carried. `id` belongs to the new node.
+///
+/// A field the old node does not have leaves the new node's value alone.
+/// Mutates and returns `to`; `from` is left alone.
+pub fn carry_node_meta<'a>(from: Option<&PaneNode>, to: &'a mut PaneNode) -> &'a mut PaneNode {
+    let Some(from) = from else { return to };
+    let PaneNode { id: _, name, cwd, agent } = from;
+    if name.is_some() {
+        to.name = name.clone();
+    }
+    if cwd.is_some() {
+        to.cwd = cwd.clone();
+    }
+    if agent.is_some() {
+        to.agent = agent.clone();
+    }
+    to
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carry_carries_every_field_across_a_reshape() {
+        let before = PaneNode { id: "p_a".into(), name: Some("n".into()), cwd: Some("/c".into()), agent: Some("gemini".into()) };
+        let mut after = PaneNode::new("p_a");
+        assert_eq!(*carry_node_meta(Some(&before), &mut after), before);
+    }
+
+    #[test]
+    fn carry_keeps_the_new_node_its_own_id() {
+        let old = PaneNode { cwd: Some("/x".into()), ..PaneNode::new("p_old") };
+        let mut new = PaneNode::new("p_new");
+        carry_node_meta(Some(&old), &mut new);
+        assert_eq!(new, PaneNode { cwd: Some("/x".into()), ..PaneNode::new("p_new") });
+    }
+
+    #[test]
+    fn carry_leaves_a_fresh_pane_alone_when_there_was_nothing_before_it() {
+        let mut fresh = PaneNode::new("p_new");
+        carry_node_meta(None, &mut fresh);
+        assert_eq!(fresh, PaneNode::new("p_new"));
+    }
+
+    #[test]
+    fn carry_does_not_touch_the_node_it_copies_from() {
+        let before = PaneNode { name: Some("Dev".into()), ..PaneNode::new("p_a") };
+        let mut b = PaneNode::new("p_b");
+        carry_node_meta(Some(&before), &mut b);
+        assert_eq!(before, PaneNode { name: Some("Dev".into()), ..PaneNode::new("p_a") });
+    }
 
     fn row(children: Vec<LayoutNode>) -> LayoutNode {
         let n = children.len();

@@ -408,11 +408,8 @@ fn the_remote_side_of_the_tree() {
 }
 
 #[test]
-fn a_repository_with_no_remote_has_none_and_squads_live_beside_it() {
+fn a_repository_with_no_remote_has_none() {
     let t = tmp();
     let repo = repo(&t);
     assert_eq!(primary_remote(&repo), None);
-    let squad = prepare_squad(&repo, "auth").unwrap();
-    assert!(squad.join("reports").is_dir());
-    assert!(same(&squad, &worktree_dir_for(&repo, "auth-squad")));
 }

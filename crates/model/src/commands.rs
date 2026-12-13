@@ -25,7 +25,6 @@ pub enum CommandGroup {
     General,
     TabsAndPanes,
     Navigate,
-    Agents,
     Panels,
     Layout,
     View,
@@ -38,7 +37,6 @@ impl CommandGroup {
             Self::General => "General",
             Self::TabsAndPanes => "Tabs & panes",
             Self::Navigate => "Navigate",
-            Self::Agents => "Agents",
             Self::Panels => "Panels",
             Self::Layout => "Layout",
             Self::View => "View",
@@ -47,11 +45,10 @@ impl CommandGroup {
 }
 
 /// Groups in the order the cheat-sheet and an empty palette show them.
-pub const GROUP_ORDER: [CommandGroup; 7] = [
+pub const GROUP_ORDER: [CommandGroup; 6] = [
     CommandGroup::General,
     CommandGroup::TabsAndPanes,
     CommandGroup::Navigate,
-    CommandGroup::Agents,
     CommandGroup::Panels,
     CommandGroup::Layout,
     CommandGroup::View,
@@ -245,6 +242,6 @@ mod tests {
     #[test]
     fn group_order_and_labels() {
         let labels: Vec<_> = GROUP_ORDER.iter().map(|g| g.label()).collect();
-        assert_eq!(labels, ["General", "Tabs & panes", "Navigate", "Agents", "Panels", "Layout", "View"]);
+        assert_eq!(labels, ["General", "Tabs & panes", "Navigate", "Panels", "Layout", "View"]);
     }
 }

@@ -2,9 +2,13 @@
 //!
 //! Field names and shapes match the Electron app's state.json exactly, so a
 //! state file written by v1.0.3 loads here unchanged and the other way round.
+//!
+//! A v1.0.3 file may still carry what the removed orchestra and squad features
+//! saved (`role` and `crew` on a pane, `orchPanelOpen`, `crewSettings`). None of
+//! these types deny unknown fields, so those keys are read past and dropped on
+//! the next save; nothing else in the file is touched.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 fn whole_number<S: serde::Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
     match v {
@@ -14,63 +18,10 @@ fn whole_number<S: serde::Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S:
     }
 }
 
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
-/// The role a pane holds, as remembered across restarts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PaneNodeRole {
-    pub id: String,
-    /// Folder this squad shares; where reports are written and read.
-    pub squad_dir: String,
-}
-
 /// Which agent a pane runs, by adapter id ('claude', 'codex', 'gemini',
 /// 'shell'). A string rather than an enum so a state file written by a later
 /// version still loads; an id nobody knows is treated as no agent named.
 pub type AgentKind = String;
-
-/// The crew a pane belongs to: an orchestra lead and the workers it drives.
-///
-/// Linked by a crew id and a handle, never by pane id. Pane ids are minted
-/// afresh on every restart (see regen_pane_ids), so a link stored as one would
-/// point at nothing the next morning; an id and a handle on each member's own
-/// node come back with the node and need no remapping at all.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PaneNodeCrew {
-    /// Stable across restarts. Every member of one crew carries the same id.
-    /// Defaulted so a damaged entry loads and normalise_crews can repair or
-    /// drop it, instead of the whole state file failing to load.
-    #[serde(default)]
-    pub id: String,
-    /// How the crew addresses this pane: `lc send @developer ...`. Unique per crew.
-    #[serde(default)]
-    pub handle: String,
-    /// The pane conducting. One per crew; normalise_crews settles any dispute.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub lead: bool,
-    /// The lead's worker strip is folded to one line.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub strip_collapsed: bool,
-}
-
-/// What the person has allowed a crew, set from the Orchestra panel.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewSettings {
-    /// The lead may answer its workers' permission prompts with `lc approve`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lead_may_approve: Option<bool>,
-    /// Driving outside the crew is refused rather than warned about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strict: Option<bool>,
-    /// The lead's commands to its workers are held.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paused: Option<bool>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,18 +40,6 @@ pub struct PaneNode {
     /// Last live cwd (from shell integration); respawn opens here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
-    /// Squad role this pane holds, and where its squad keeps its reports.
-    ///
-    /// On the layout node rather than only in memory so a role survives a
-    /// restart. A pane that came back as a plain terminal while still sitting
-    /// in its role's worktree would be the worst of both: the branch says it is
-    /// the developer, the agent has never been told, and nothing on screen
-    /// disagrees.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<PaneNodeRole>,
-    /// The orchestra this pane conducts or plays in. None: an ordinary pane.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew: Option<PaneNodeCrew>,
     /// The agent this pane was opened for. None: whatever the user types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentKind>,
@@ -192,13 +131,6 @@ pub struct PersistedState {
     /// that asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_auto_fetch: Option<bool>,
-    /// Orchestra panel docked open. Absent means closed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_panel_open: Option<bool>,
-    /// Per-crew permissions, keyed by crew id. Absent, or absent for a crew,
-    /// means every setting off: the defaults are the cautious ones.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crew_settings: Option<BTreeMap<String, CrewSettings>>,
 }
 
 impl Default for PersistedState {
@@ -211,8 +143,6 @@ impl Default for PersistedState {
             font_size: None,
             git_panel_open: None,
             git_auto_fetch: None,
-            orch_panel_open: None,
-            crew_settings: None,
         }
     }
 }
@@ -223,22 +153,27 @@ mod tests {
 
     #[test]
     fn electron_state_round_trips() {
-        let json = r#"{"version":1,"activeTabId":"t1","tabs":[{"id":"t1","name":"A","projectPath":"C:\\p","layout":{"type":"split","orientation":"row","children":[{"type":"pane","id":"p1","crew":{"id":"c","handle":"lead","lead":true}},{"type":"pane","id":"p2","agent":"codex"}],"sizes":[0.5,0.5]}}],"fontSize":13,"crewSettings":{"c":{"strict":true}}}"#;
+        let json = r#"{"version":1,"activeTabId":"t1","tabs":[{"id":"t1","name":"A","projectPath":"C:\\p","layout":{"type":"split","orientation":"row","children":[{"type":"pane","id":"p1","name":"api"},{"type":"pane","id":"p2","agent":"codex"}],"sizes":[0.5,0.5]}}],"fontSize":13}"#;
         let s: PersistedState = serde_json::from_str(json).unwrap();
         assert_eq!(s.tabs.len(), 1);
         let back = serde_json::to_string(&s).unwrap();
         let again: PersistedState = serde_json::from_str(&back).unwrap();
         assert_eq!(s, again);
-        assert!(back.contains(r#""lead":true"#));
-        assert!(!back.contains("stripCollapsed"));
         assert!(back.contains(r#""fontSize":13,"#) || back.contains(r#""fontSize":13}"#), "{back}");
     }
 
+    // A state file from v1.0.3 with an orchestra and a squad in it: everything
+    // the removed features saved is read past, and the panes come back plain.
     #[test]
-    fn a_crew_missing_its_handle_still_loads() {
-        let json = r#"{"version":1,"activeTabId":null,"tabs":[{"id":"t","name":"A","projectPath":"","layout":{"type":"pane","id":"p","crew":{"id":"c"}}}]}"#;
+    fn a_v1_0_3_file_with_crews_and_roles_still_loads() {
+        let json = r#"{"version":1,"activeTabId":"t1","tabs":[{"id":"t1","name":"A","projectPath":"/p","layout":{"type":"split","orientation":"row","children":[{"type":"pane","id":"p1","crew":{"id":"c","handle":"lead","lead":true,"stripCollapsed":true},"role":{"id":"orchestrator","squadDir":"/p-squad"}},{"type":"pane","id":"p2","agent":"codex","crew":{"id":"c"}}],"sizes":[0.5,0.5]}}],"fontSize":13,"orchPanelOpen":true,"crewSettings":{"c":{"strict":true,"leadMayApprove":true,"paused":false}}}"#;
         let s: PersistedState = serde_json::from_str(json).unwrap();
-        let LayoutNode::Pane(p) = &s.tabs[0].layout else { panic!() };
-        assert_eq!(p.crew.as_ref().unwrap().handle, "");
+        let LayoutNode::Split(split) = &s.tabs[0].layout else { panic!() };
+        assert_eq!(split.children[0].as_pane(), Some(&PaneNode::new("p1")));
+        assert_eq!(split.children[1].as_pane().unwrap().agent.as_deref(), Some("codex"));
+        let back = serde_json::to_string(&s).unwrap();
+        for gone in ["crew", "role", "orchPanelOpen", "crewSettings", "squadDir"] {
+            assert!(!back.contains(gone), "{back}");
+        }
     }
 }

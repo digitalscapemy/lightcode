@@ -42,33 +42,17 @@ pub fn notice_text(label: &str, u: &StatusUpdate, agent_label: Option<&str>) -> 
 
 impl Workspace {
     fn pane_label(&self, pane_id: &str) -> String {
-        let Some(tab) = self.store.tab_of_pane(pane_id) else { return "Claude".into() };
-        let crew = split_tree::pane_nodes(&tab.layout).into_iter().find(|n| n.id == pane_id).and_then(|n| n.crew.clone());
-        match crew {
-            None => tab.name.clone(),
-            Some(c) if c.lead => format!("{} \u{00b7} \u{266a} orchestra", tab.name),
-            Some(c) => format!("{} \u{00b7} @{}", tab.name, c.handle),
-        }
+        self.store.tab_of_pane(pane_id).map_or_else(|| "Claude".into(), |tab| tab.name.clone())
     }
 
     /// Whether the person can already see that this pane is waiting: its own
-    /// tab is on screen, or, for a worker, its lead's is, where the strip
-    /// shows the card.
+    /// tab is on screen.
     fn in_view(&self, pane_id: &str, window: &Window) -> bool {
         if !window.is_window_active() {
             return false;
         }
         let active = self.store.state.active_tab_id.as_deref();
-        let Some(tab) = self.store.tab_of_pane(pane_id) else { return false };
-        if Some(tab.id.as_str()) == active {
-            return true;
-        }
-        let crew = split_tree::pane_nodes(&tab.layout).into_iter().find(|n| n.id == pane_id).and_then(|n| n.crew.clone());
-        let Some(crew) = crew.filter(|c| !c.lead) else { return false };
-        self.store.state.tabs.iter().any(|t| {
-            Some(t.id.as_str()) == active
-                && split_tree::pane_nodes(&t.layout).iter().any(|n| n.crew.as_ref().is_some_and(|c| c.id == crew.id && c.lead))
-        })
+        self.store.tab_of_pane(pane_id).is_some_and(|tab| Some(tab.id.as_str()) == active)
     }
 
     /// Only on the working to waiting edge, never for a pane in view.

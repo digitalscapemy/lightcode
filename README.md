@@ -48,11 +48,7 @@ pane is a real shell, and everything Light Code adds is optional.
 
 - **Live status on every pane and tab**: working, waiting for you, or waiting for a permission
   prompt. `Ctrl+Shift+J` jumps to the pane that needs you.
-- **Fan-out**: give one task to several agents at once, each on its own branch in its own
-  worktree, and keep the best answer.
-- **Orchestra**: one lead pane directs worker panes, and you see every worker's state, last line
-  and reports from one place. Start one from preset roles (developer, UI/UX, devops, security).
-- **`lc`, the agent CLI**: lets an agent drive other panes (send, ask, wait, spawn), with
+- **`lc`, the agent CLI**: lets an agent drive other panes (read, send, ask, wait), with
   guards against answering a permission prompt by accident.
 - **Runs Claude Code and Codex in any pane**, plus plain shells; Gemini support is experimental.
 
@@ -60,7 +56,6 @@ pane is a real shell, and everything Light Code adds is optional.
 
 - **Token usage per pane**, and **live plan limits per Claude account**: how much of the current
   session and of the week is used, and when each resets, the same numbers as `/usage`.
-- **Mission Control**: every session in the window at a glance; send one message to many.
 - **Worktrees panel**: every branch and worktree, how far it is from main, and which pane is in it.
 - **Shared-folder warning** when two agents run unattended in the same working tree.
 
@@ -142,11 +137,7 @@ WSL and Docker if you want them. Every one is optional.
 | Move focus between panes | `Mod+Alt+Arrow` |
 | Jump to the pane that needs you | `Mod+Shift+J` |
 | Choose a layout | `Mod+Shift+L` |
-| Fan-out | `Mod+Shift+F` |
-| Orchestra panel | `Mod+Shift+O` |
-| Approve the waiting worker | `Mod+Shift+Y` |
 | Worktrees panel | `Mod+Shift+G` |
-| Mission Control | `Mod+Shift+M` |
 | Text size | `Mod+=` / `Mod+-` / `Mod+0` |
 
 Every shortcut uses `Mod+Shift` or `Mod+Alt`, so the keys your shell and agent need (such as

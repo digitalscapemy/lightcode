@@ -17,8 +17,7 @@ use serde_json::{Map, Value, json};
 pub const LC_PROTOCOL: u32 = 3;
 
 /// Every command the app answers.
-pub const LC_COMMANDS: &[&str] =
-    &["ls", "read", "send", "close", "wait", "fan", "spawn", "ask", "result", "events", "approve", "interrupt"];
+pub const LC_COMMANDS: &[&str] = &["ls", "read", "send", "close", "wait", "ask", "result", "interrupt"];
 
 /// How a refusal is told apart from a broken pipe, which is what an agent
 /// branching on `$?` actually needs. 1 is everything that never reached a
@@ -71,13 +70,11 @@ pub const LC_PIPE_PREFIX: &str = r"\\.\pipe\lightcode-lc-";
 
 /// What `lc wait` can wait for.
 pub const LC_WAIT_FOR: &[&str] = &["idle", "exit", "approval", "working", "any"];
-/// Where `lc spawn --split` may put a worker.
-pub const LC_SPLIT: &[&str] = &["right", "down"];
 
 /// Why a request was refused while the switch is off. Read by agents, so
 /// unambiguous rather than merely polite.
 pub const LC_OFF_MESSAGE: &str =
-    "The agent CLI is switched off. Turn it on in Mission Control to let agents drive panes.";
+    "The agent CLI is switched off. Turn it on in Settings to let agents drive panes.";
 
 /// A failure reply.
 pub fn fail(error: &str, kind: LcErrorKind) -> Value {
@@ -119,13 +116,13 @@ pub fn parse_request(line: &str) -> Result<Map<String, Value>, String> {
 /// Fail closed: `from` is set ONLY from a recognised token. A request without
 /// one keeps the pane it claims as `claimedFrom`, marked `unverified`, for
 /// display only (which `lc ls` row to star). Nothing may grant anything on
-/// `claimedFrom`: not a lead's rights, not crew membership, not approving.
+/// `claimedFrom`.
 ///
-/// The TS version kept an unproven `from` as `from` for older clients, and a
-/// non-strict crew took it at its word, so any process that could reach the
-/// socket could act as a crew's lead. The client now ships with the app and
-/// every pane is issued a token whether or not the switch was on when it
-/// opened, so a caller with a real claim can always prove it.
+/// The TS version kept an unproven `from` as `from` for older clients, so any
+/// process that could reach the socket could pass as any pane. The client now
+/// ships with the app and every pane is issued a token whether or not the
+/// switch was on when it opened, so a caller with a real claim can always
+/// prove it.
 ///
 /// The token never goes further than this: a secret that is not passed along
 /// cannot leak from anywhere else.
@@ -152,12 +149,12 @@ pub const LONG_TIMEOUT_MS: u64 = 15 * 60_000;
 /// How long the server holds the line for a request.
 pub fn timeout_for(req: &Map<String, Value>) -> u64 {
     match req.get("cmd").and_then(Value::as_str) {
-        Some("wait" | "events") => {
+        Some("wait") => {
             let asked = req.get("timeoutMs").and_then(Value::as_u64).unwrap_or(0);
             asked.saturating_add(5_000).min(LONG_TIMEOUT_MS)
         }
-        // Worktrees to create and agents to start, or a whole turn to sit through.
-        Some("fan" | "spawn" | "ask") => LONG_TIMEOUT_MS,
+        // A whole turn to sit through.
+        Some("ask") => LONG_TIMEOUT_MS,
         _ => HANDLER_TIMEOUT_MS,
     }
 }
@@ -179,6 +176,10 @@ mod tests {
         assert!(parse_request(r#"{"cmd":"rm"}"#).unwrap_err().starts_with("Unknown command \"rm\""));
         // A prototype name is not a command.
         assert!(parse_request(r#"{"cmd":"constructor"}"#).is_err());
+        // Commands that went with the orchestra are unknown now.
+        for gone in ["fan", "spawn", "events", "approve"] {
+            assert!(parse_request(&format!(r#"{{"cmd":"{gone}"}}"#)).unwrap_err().starts_with("Unknown command"), "{gone}");
+        }
     }
 
     fn req(v: Value) -> Map<String, Value> {
@@ -195,7 +196,7 @@ mod tests {
 
     #[test]
     fn without_a_known_token_there_is_no_from_only_a_marked_claim() {
-        let r = resolve_caller(req(json!({"cmd":"approve","token":"stale","from":"p_lead","unverified":false})), |_| None);
+        let r = resolve_caller(req(json!({"cmd":"send","token":"stale","from":"p_lead","unverified":false})), |_| None);
         assert!(!r.contains_key("from"), "an unproven pane is never the caller");
         assert_eq!(r.get("claimedFrom"), Some(&json!("p_lead")));
         assert_eq!(r.get("unverified"), Some(&json!(true)));
@@ -212,7 +213,7 @@ mod tests {
     fn long_commands_hold_the_line_longer() {
         assert_eq!(timeout_for(&req(json!({"cmd":"ls"}))), HANDLER_TIMEOUT_MS);
         assert_eq!(timeout_for(&req(json!({"cmd":"wait","timeoutMs":60000}))), 65_000);
-        assert_eq!(timeout_for(&req(json!({"cmd":"events","timeoutMs":u64::MAX}))), LONG_TIMEOUT_MS);
+        assert_eq!(timeout_for(&req(json!({"cmd":"wait","timeoutMs":u64::MAX}))), LONG_TIMEOUT_MS);
         assert_eq!(timeout_for(&req(json!({"cmd":"ask"}))), LONG_TIMEOUT_MS);
     }
 

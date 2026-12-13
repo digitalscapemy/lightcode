@@ -232,9 +232,6 @@ fn ps_claude_wrapper(hooks: bool) -> &'static str {
         // No socket test here: a named pipe is not a file Test-Path can see the
         // way a unix socket is, so Windows mentions lc whenever it is installed.
         "if ($env:LIGHTCODE_LC_HINT) { $a += '--append-system-prompt'; $a += $env:LIGHTCODE_LC_HINT }; ",
-        // The squad role, re-applied at every launch.
-        "if ($env:LIGHTCODE_ROLE_PROMPT) { $a += '--append-system-prompt'; ",
-        "$a += $env:LIGHTCODE_ROLE_PROMPT }; ",
         "& $global:__lcClaudeExe @a @args } }"
     )
 }
@@ -267,12 +264,6 @@ fn posix_claude_wrapper(hooks: bool) -> String {
         "    # while it is on, so its presence IS the switch, read at launch time.",
         "    if [ -S \"$LIGHTCODE_LC_SOCKET\" ] && [ -n \"$LIGHTCODE_LC_HINT\" ]; then",
         "      set -- --append-system-prompt \"$LIGHTCODE_LC_HINT\" \"$@\"",
-        "    fi",
-        "    # The squad role, re-applied at every launch. Read from the environment",
-        "    # rather than baked in here, so restarting claude, /clear or --resume",
-        "    # cannot quietly leave a role pane with no role.",
-        "    if [ -n \"$LIGHTCODE_ROLE_PROMPT\" ]; then",
-        "      set -- --append-system-prompt \"$LIGHTCODE_ROLE_PROMPT\" \"$@\"",
         "    fi",
         "    if [ -n \"$LIGHTCODE_HOOK_SETTINGS\" ]; then",
         "      set -- --settings \"$LIGHTCODE_HOOK_SETTINGS\" \"$@\"",

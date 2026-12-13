@@ -154,7 +154,7 @@ pub fn check_permissions(
     }
     out.push(PermissionCheck {
         id: "git".into(),
-        label: "Git (for worktrees and Fan-out)".into(),
+        label: "Git (for worktrees)".into(),
         ok: git.is_some(),
         detail: git.unwrap_or("git was not found on PATH").into(),
         guide: git.is_none().then_some("git-missing"),

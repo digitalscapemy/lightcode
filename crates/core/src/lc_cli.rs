@@ -13,45 +13,27 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::agents::agent_ids;
-use crate::lc::{LC_PROTOCOL, LC_SPLIT, LC_WAIT_FOR, LcErrorKind};
+use crate::lc::{LC_PROTOCOL, LC_WAIT_FOR, LcErrorKind};
 
 pub fn usage() -> String {
     let wait_for = LC_WAIT_FOR.join("|");
-    let agents = agent_ids().collect::<Vec<_>>().join("|");
     format!(
         "lc: drive Light Code panes from a terminal
 
-  lc ls [--crew]                         every pane, with status, role and branch;
-                                         --crew: only your orchestra
+  lc ls                                  every pane, with status and branch
   lc read <pane> [--tail N] [--clean]    recent output, oldest line first;
                                          --clean: the words, without the TUI around them
   lc send <pane> <text|-> [--no-enter] [--force]
                                          type into a pane; - reads the text from stdin
   lc close <pane>                        close a pane (worktrees are kept)
   lc wait <pane...> [--for {wait_for}] [--timeout-ms N]
-  lc fan <task> <count> <prompt> [--plan]   worktrees + agents in one call
-
-Conducting an orchestra:
-  lc spawn [--agent {agents}] [--role R] [--handle H] [--plan]
-           [--cwd DIR | --worktree [--branch B]] [--split right|down] [prompt|-]
-                                         open a worker beside you, without taking
-                                         the keyboard; from a pane in no orchestra,
-                                         that pane becomes its lead; codex and
-                                         gemini report no status of their own, so
-                                         lc ls shows a guess, marked ~
   lc ask <pane> <text|-> [--timeout-ms N]
                                          send, wait for the turn to end, print the answer
   lc result <pane>                       its last answer (transcript, else its screen)
-  lc events [--since N] [--timeout-ms N] what happened in your crew; with --since,
-                                         waits for the next thing after #N
   lc interrupt <pane>                    stop the turn it is in; the session keeps running
-  lc approve <pane> yes|no               answer its permission prompt, only if the
-                                         person let the lead of this crew approve
 
-A <pane> is a pane id from lc ls, or in an orchestra: @lead, @<handle>, or
-@* (the rest of your crew, for wait). Quote them in PowerShell, where a bare
-@name is splatting: lc send \"@developer\" hi
+A <pane> is a pane id from lc ls. Codex and Gemini report no status of their
+own, so lc ls shows a guess for them, marked ~.
 
   --json    print the raw reply instead of a table
   --force   send even to a pane showing a permission prompt, which the keys
@@ -69,7 +51,7 @@ Every command needs the app running with the agent CLI switched on."
 pub enum Built {
     Usage,
     Error(String),
-    Request { json: bool, crew: bool, req: Map<String, Value> },
+    Request { json: bool, req: Map<String, Value> },
 }
 
 /// `--name value`, removed from `args`. Some("") for a flag with nothing after it.
@@ -117,7 +99,7 @@ fn req(v: Value) -> Map<String, Value> {
 
 pub fn build(mut args: Vec<String>, stdin: &mut dyn FnMut() -> Option<String>) -> Built {
     let json = has(&mut args, "--json");
-    let request = |r: Value| Built::Request { json, crew: false, req: req(r) };
+    let request = |r: Value| Built::Request { json, req: req(r) };
     let err = |s: &str| Built::Error(s.to_string());
     if args.is_empty() {
         return Built::Usage;
@@ -125,14 +107,7 @@ pub fn build(mut args: Vec<String>, stdin: &mut dyn FnMut() -> Option<String>) -
     let cmd = args.remove(0);
     match cmd.as_str() {
         "help" | "--help" | "-h" => Built::Usage,
-        "ls" => {
-            // Only asked for when wanted, so a plain ls is the request it always was.
-            if has(&mut args, "--crew") {
-                Built::Request { json, crew: true, req: req(json!({"cmd":"ls","crew":true})) }
-            } else {
-                request(json!({"cmd":"ls"}))
-            }
-        }
+        "ls" => request(json!({"cmd":"ls"})),
         "read" => {
             if args.is_empty() {
                 return err("read needs a pane id. Try: lc ls");
@@ -160,39 +135,6 @@ pub fn build(mut args: Vec<String>, stdin: &mut dyn FnMut() -> Option<String>) -
                 _ => err("send needs a pane id and some text."),
             }
         }
-        "spawn" => {
-            let plan = has(&mut args, "--plan");
-            let worktree = has(&mut args, "--worktree");
-            let mut opts = Map::new();
-            for name in ["agent", "role", "handle", "cwd", "branch", "split"] {
-                match flag(&mut args, &format!("--{name}")) {
-                    Some(v) if v.is_empty() => return Built::Error(format!("--{name} needs a value.")),
-                    Some(v) => {
-                        opts.insert(name.into(), json!(v));
-                    }
-                    None => {}
-                }
-            }
-            if let Some(split) = opts.get("split").and_then(Value::as_str)
-                && !LC_SPLIT.contains(&split)
-            {
-                return Built::Error(format!("--split takes {}.", LC_SPLIT.join(" or ")));
-            }
-            if opts.contains_key("cwd") && (worktree || opts.contains_key("branch")) {
-                return err("--cwd and --worktree both choose the folder; give one of them.");
-            }
-            let text = match text_of(&args, "spawn", stdin) {
-                Ok(t) => t,
-                Err(e) => return Built::Error(e),
-            };
-            // No prompt starts the agent empty, waiting to be told what to do.
-            let mut r = req(json!({"cmd":"spawn","plan":plan,"prompt": if text.is_empty() { Value::Null } else { json!(text) }}));
-            r.extend(opts);
-            if worktree {
-                r.insert("worktree".into(), json!(true));
-            }
-            Built::Request { json, crew: false, req: r }
-        }
         "ask" => {
             let timeout = number(flag(&mut args, "--timeout-ms"), 600_000.0);
             let pane = (!args.is_empty()).then(|| args.remove(0));
@@ -211,27 +153,6 @@ pub fn build(mut args: Vec<String>, stdin: &mut dyn FnMut() -> Option<String>) -
             }
             request(json!({"cmd":cmd,"pane":args.remove(0)}))
         }
-        "approve" => {
-            let pane = (!args.is_empty()).then(|| args.remove(0));
-            let answer = (!args.is_empty()).then(|| args.remove(0));
-            match (pane, answer.as_deref()) {
-                (Some(pane), Some(a @ ("yes" | "no"))) => request(json!({"cmd":"approve","pane":pane,"answer":a})),
-                _ => err("approve needs a pane id and yes or no."),
-            }
-        }
-        "events" => {
-            let since = flag(&mut args, "--since");
-            let mut r = json!({"cmd":"events","timeoutMs":number(flag(&mut args, "--timeout-ms"), 60_000.0)});
-            if let Some(since) = since {
-                let digits = since.strip_prefix('#').unwrap_or(&since);
-                let n = if digits.is_empty() { Some(0) } else { digits.parse::<u64>().ok() };
-                match n {
-                    Some(n) => r["since"] = json!(n),
-                    None => return err("--since takes an event number, as events prints it."),
-                }
-            }
-            request(r)
-        }
         "wait" => {
             let for_what = flag(&mut args, "--for").filter(|s| !s.is_empty()).unwrap_or_else(|| "idle".into());
             if !LC_WAIT_FOR.contains(&for_what.as_str()) {
@@ -243,18 +164,6 @@ pub fn build(mut args: Vec<String>, stdin: &mut dyn FnMut() -> Option<String>) -
                 return err("wait needs at least one pane id.");
             }
             request(json!({"cmd":"wait","panes":panes,"for":for_what,"timeoutMs":timeout}))
-        }
-        "fan" => {
-            let plan = has(&mut args, "--plan");
-            let task = (!args.is_empty()).then(|| args.remove(0));
-            let count = (!args.is_empty()).then(|| args.remove(0)).and_then(|c| c.trim().parse::<f64>().ok()).filter(|c| c.is_finite());
-            let prompt = args.join(" ");
-            match (task, count) {
-                (Some(task), Some(count)) if !task.is_empty() && !prompt.is_empty() => {
-                    request(json!({"cmd":"fan","task":task,"count":number(Some(count.to_string()), 0.0),"prompt":prompt,"plan":plan}))
-                }
-                _ => err("fan needs a task name, a count, and a prompt."),
-            }
         }
         other => Built::Error(format!("Unknown command: {other}\n\n{}", usage())),
     }
@@ -277,43 +186,16 @@ fn pad(s: &str, width: usize) -> String {
     format!("{s:<width$}")
 }
 
-fn local_hms(at_ms: i64) -> String {
-    use chrono::{Local, TimeZone};
-    Local.timestamp_millis_opt(at_ms).single().map_or_else(|| "--:--:--".into(), |t| t.format("%H:%M:%S").to_string())
-}
-
-fn event_line(e: &Value) -> String {
-    let mut line = format!(
-        "#{}  {}  @{} ({})  {}",
-        e.get("seq").and_then(Value::as_u64).unwrap_or(0),
-        local_hms(e.get("at").and_then(Value::as_i64).unwrap_or(0)),
-        s(e, "handle"),
-        s(e, "pane"),
-        s(e, "kind")
-    );
-    if truthy(e, "state") {
-        line += &format!(" {}", s(e, "state"));
-    }
-    if truthy(e, "by") {
-        line += &format!(" by {}", s(e, "by"));
-    }
-    if truthy(e, "detail") {
-        line += &format!(": {}", s(e, "detail"));
-    }
-    line
-}
-
 /// A reply as a person or an agent reads it.
-pub fn render(res: &Value, crew: bool) -> String {
+pub fn render(res: &Value) -> String {
     if let Some(panes) = res.get("panes").and_then(Value::as_array) {
         if panes.is_empty() {
-            return if crew { "No crew panes." } else { "No panes." }.into();
+            return "No panes.".into();
         }
         // Silence here is the dangerous answer. Agents are told the asterisk is
         // how they identify themselves, so a listing with no asterisk reads as
-        // "none of these is me, all are safe to drive". Say so out loud. A crew
-        // listing from a pane in no crew leaves the caller out by design.
-        let warning = if panes.iter().any(|p| truthy(p, "self")) || crew {
+        // "none of these is me, all are safe to drive". Say so out loud.
+        let warning = if panes.iter().any(|p| truthy(p, "self")) {
             ""
         } else {
             "WARNING: could not identify which pane you are in, so no row is marked. \
@@ -321,8 +203,6 @@ pub fn render(res: &Value, crew: bool) -> String {
         };
         // Optional columns earn their width only when some pane uses them: an
         // ordinary window does not grow columns of dashes for unused features.
-        let any_role = panes.iter().any(|p| truthy(p, "role"));
-        let any_crew = panes.iter().any(|p| truthy(p, "handle"));
         let any_agent = panes.iter().any(|p| truthy(p, "agent"));
         let k = |p: &Value, key: &str| (p.get(key).and_then(Value::as_f64).unwrap_or(0.0) / 1000.0).round() as i64;
         let rows: Vec<String> = panes
@@ -338,18 +218,6 @@ pub fn render(res: &Value, crew: bool) -> String {
                 // An estimate from the terminal going quiet, not the agent's own word.
                 let status = if s(p, "statusSource") == "heuristic" { format!("~{}", s(p, "status")) } else { s(p, "status").into() };
                 let mut cols = vec![s(p, "pane").to_string(), pad(&status, 8)];
-                if any_crew {
-                    let handle = if truthy(p, "handle") {
-                        format!("@{}{}", s(p, "handle"), if truthy(p, "lead") { " (lead)" } else { "" })
-                    } else {
-                        "-".into()
-                    };
-                    cols.push(pad(&handle, 22));
-                    cols.push(pad(if truthy(p, "crew") { s(p, "crew") } else { "-" }, 10));
-                }
-                if any_role {
-                    cols.push(pad(if truthy(p, "role") { s(p, "role") } else { "-" }, 13));
-                }
                 if any_agent {
                     cols.push(pad(if truthy(p, "agent") { s(p, "agent") } else { "-" }, 7));
                 }
@@ -368,26 +236,8 @@ pub fn render(res: &Value, crew: bool) -> String {
     if let Some(done) = strs("done") {
         return done.iter().map(|d| format!("{} {}", s(d, "pane"), s(d, "state"))).collect::<Vec<_>>().join("\n");
     }
-    if let Some(created) = strs("created") {
-        return created.iter().map(|c| format!("{} {}", s(c, "pane"), s(c, "branch"))).collect::<Vec<_>>().join("\n");
-    }
-    if let Some(sp) = res.get("spawned").filter(|v| v.is_object()) {
-        let mut parts = vec![s(sp, "pane").to_string(), format!("@{}", s(sp, "handle")), s(sp, "crew").into(), s(sp, "agent").into()];
-        if truthy(sp, "branch") {
-            parts.push(s(sp, "branch").into());
-        }
-        parts.push(s(sp, "cwd").into());
-        return parts.join("  ");
-    }
     if let Some(r) = res.get("result").filter(|v| v.is_object()) {
         return s(r, "text").into();
-    }
-    if let Some(events) = strs("events") {
-        // The seq leads every line, so the next --since is always on screen.
-        if events.is_empty() {
-            return format!("(nothing new; still at #{})", res.get("seq").and_then(Value::as_u64).unwrap_or(0));
-        }
-        return events.iter().map(event_line).collect::<Vec<_>>().join("\n");
     }
     "ok".into()
 }
@@ -407,10 +257,10 @@ pub type Transport<'a> = &'a dyn Fn(&str, &Value) -> std::io::Result<Value>;
 
 /// One `lc` invocation, start to finish.
 pub fn run(args: Vec<String>, env: &dyn Fn(&str) -> Option<String>, stdin: &mut dyn FnMut() -> Option<String>, send: Transport) -> Outcome {
-    let (json_out, crew, mut req) = match build(args, stdin) {
+    let (json_out, mut req) = match build(args, stdin) {
         Built::Usage => return Outcome { out: usage(), ..Default::default() },
         Built::Error(e) => return Outcome { code: LcErrorKind::Usage.exit_code(), err: e, ..Default::default() },
-        Built::Request { json, crew, req } => (json, crew, req),
+        Built::Request { json, req } => (json, req),
     };
     // Who is asking, on every request. The token is what the app trusts: it put
     // it in this pane's environment and nowhere else. The pane id rides along
@@ -463,7 +313,7 @@ pub fn run(args: Vec<String>, env: &dyn Fn(&str) -> Option<String>, stdin: &mut 
     }
     // stderr, so a script reading stdout gets the same answer it always did.
     let err = res.get("warning").and_then(Value::as_str).map(|w| format!("warning: {w}")).unwrap_or_default();
-    let out = if json_out { res.to_string() } else { render(&res, crew) };
+    let out = if json_out { res.to_string() } else { render(&res) };
     Outcome { code: 0, out, err, sent: Some(sent) }
 }
 
@@ -514,12 +364,8 @@ mod tests {
             &["send", "p_a", "hi"],
             &["close", "p_a"],
             &["wait", "p_a"],
-            &["fan", "task", "2", "do it"],
-            &["spawn", "do it"],
             &["ask", "p_a", "why?"],
             &["result", "p_a"],
-            &["events"],
-            &["approve", "p_a", "yes"],
             &["interrupt", "p_a"],
         ] {
             let o = lc(args, Run { env: pane_env.clone(), ..Default::default() });
@@ -543,33 +389,18 @@ mod tests {
     }
 
     #[test]
-    fn spawns_with_every_option_and_no_prompt_when_there_is_none() {
-        let o = lc(&["spawn", "--agent", "claude", "--role", "developer", "--handle", "dev", "--plan", "--split", "down", "fix", "it"], Run::default());
-        let r = sent(&o);
-        for (k, v) in [("cmd", json!("spawn")), ("agent", json!("claude")), ("role", json!("developer")), ("handle", json!("dev")), ("plan", json!(true)), ("split", json!("down")), ("prompt", json!("fix it"))] {
-            assert_eq!(r[k], v, "{k}");
-        }
-        let bare = lc(&["spawn"], Run::default());
-        assert_eq!(sent(&bare)["prompt"], Value::Null);
-        assert_eq!(sent(&bare)["plan"], false);
-        assert!(sent(&bare).get("worktree").is_none() && sent(&bare).get("agent").is_none());
-        let stdin = lc(&["spawn", "--worktree", "-"], Run { stdin: Some("step one\nstep two\n"), ..Default::default() });
-        assert_eq!((sent(&stdin)["worktree"].clone(), sent(&stdin)["prompt"].clone()), (json!(true), json!("step one\nstep two")));
-    }
-
-    #[test]
     fn refuses_what_it_cannot_make_sense_of_before_connecting() {
         for args in [
-            &["spawn", "--split", "sideways"][..],
-            &["spawn", "--cwd", "/x", "--worktree"],
-            &["spawn", "--handle"],
-            &["ask", "p_a"],
-            &["events", "--since", "soon"],
-            &["approve", "p_a", "maybe"],
+            &["ask", "p_a"][..],
             &["wait", "p_a", "--for", "lunch"],
             &["send"],
             &["send", "p_a", "-"], // stdin unreadable
             &["frobnicate"],
+            // Gone with the orchestra.
+            &["fan", "task", "2", "do it"],
+            &["spawn", "do it"],
+            &["events"],
+            &["approve", "p_a", "yes"],
         ] {
             let o = lc(args, Run::default());
             assert_eq!(o.code, 2, "{args:?}");
@@ -579,9 +410,9 @@ mod tests {
 
     #[test]
     fn asks_with_a_question_from_stdin_and_a_timeout() {
-        let o = lc(&["ask", "@developer", "-", "--timeout-ms", "5000"], Run { stdin: Some("what changed?\n"), ..Default::default() });
+        let o = lc(&["ask", "p_dev", "-", "--timeout-ms", "5000"], Run { stdin: Some("what changed?\n"), ..Default::default() });
         let r = sent(&o);
-        assert_eq!((r["pane"].clone(), r["text"].clone(), r["timeoutMs"].clone()), (json!("@developer"), json!("what changed?"), json!(5000)));
+        assert_eq!((r["pane"].clone(), r["text"].clone(), r["timeoutMs"].clone()), (json!("p_dev"), json!("what changed?"), json!(5000)));
     }
 
     #[test]
@@ -596,40 +427,21 @@ mod tests {
     }
 
     #[test]
-    fn clean_read_and_event_numbers() {
+    fn clean_read() {
         assert!(sent(&lc(&["read", "p_a"], Run::default())).get("clean").is_none());
         assert_eq!(sent(&lc(&["read", "p_a", "--clean"], Run::default()))["clean"], true);
         assert_eq!(sent(&lc(&["read", "p_a", "--tail", "abc"], Run::default()))["tail"], 50);
-        assert!(sent(&lc(&["events"], Run::default())).get("since").is_none());
-        assert_eq!(sent(&lc(&["events", "--since", "12"], Run::default()))["since"], 12);
-        assert_eq!(sent(&lc(&["events", "--since", "#12"], Run::default()))["since"], 12);
-    }
-
-    #[test]
-    fn prints_events_with_their_number_first() {
-        let mut reply = OK();
-        reply["events"] = json!([{"seq":7,"at":0,"crew":"c_a","pane":"p_b","handle":"dev","kind":"status","state":"idle"}]);
-        reply["seq"] = json!(7);
-        let out = lc(&["events"], Run { reply: Some(reply.clone()), ..Default::default() }).out;
-        let re = regex::Regex::new(r"^#7  \d\d:\d\d:\d\d  @dev \(p_b\)  status idle$").unwrap();
-        assert!(re.is_match(&out), "{out}");
-        reply["events"] = json!([]);
-        assert_eq!(lc(&["events"], Run { reply: Some(reply), ..Default::default() }).out, "(nothing new; still at #7)");
-    }
-
-    #[test]
-    fn prints_what_spawn_opened() {
-        let mut reply = OK();
-        reply["spawned"] = json!({"pane":"p_n","handle":"dev","crew":"c_a","agent":"claude","cwd":"/repo"});
-        assert_eq!(lc(&["spawn"], Run { reply: Some(reply), ..Default::default() }).out, "p_n  @dev  c_a  claude  /repo");
     }
 
     #[test]
     fn help_lists_every_verb_flag_and_exit_code() {
         let o = lc(&["--help"], Run::default());
         assert_eq!(o.code, 0);
-        for s in ["lc spawn", "lc ask", "lc result", "lc events", "lc approve", "lc interrupt", "--clean", "--force", "idle|exit|approval|working|any", "Exit codes", "<text|->", "--crew", "@lead"] {
+        for s in ["lc ls", "lc read", "lc send", "lc close", "lc wait", "lc ask", "lc result", "lc interrupt", "--clean", "--force", "idle|exit|approval|working|any", "Exit codes", "<text|->"] {
             assert!(o.out.contains(s), "{s}");
+        }
+        for gone in ["lc fan", "lc spawn", "lc events", "lc approve", "--crew", "@lead", "orchestra"] {
+            assert!(!o.out.contains(gone), "{gone}");
         }
         assert_eq!(lc(&[], Run::default()).out, usage());
     }
@@ -675,7 +487,7 @@ mod tests {
     }
 
     fn pane() -> Value {
-        json!({"pane":"p_a","tab":"t","status":"idle","tool":null,"contextTokens":0,"contextWindow":200000,"cwd":"/repo","branch":"main","worktree":false,"role":null,"self":true})
+        json!({"pane":"p_a","tab":"t","status":"idle","tool":null,"contextTokens":0,"contextWindow":200000,"cwd":"/repo","branch":"main","worktree":false,"self":true})
     }
 
     fn ls(panes: Value, args: &[&str]) -> String {
@@ -687,29 +499,8 @@ mod tests {
     }
 
     #[test]
-    fn ls_adds_no_columns_to_a_window_without_crews_or_agents() {
+    fn ls_adds_no_columns_to_a_window_without_agents() {
         assert_eq!(ls(json!([pane()]), &[]), "* p_a  idle      0k/200k      main                      /repo");
-    }
-
-    #[test]
-    fn ls_shows_handle_lead_and_crew_once_a_pane_has_them() {
-        let mut lead = pane();
-        lead["crew"] = json!("c_x");
-        lead["handle"] = json!("orchestrator");
-        lead["lead"] = json!(true);
-        let mut dev = pane();
-        dev["pane"] = json!("p_b");
-        dev["self"] = json!(false);
-        dev["crew"] = json!("c_x");
-        dev["handle"] = json!("developer");
-        let mut plain = pane();
-        plain["pane"] = json!("p_c");
-        plain["self"] = json!(false);
-        let out = ls(json!([lead, dev, plain]), &[]);
-        let lines: Vec<&str> = out.lines().collect();
-        assert!(lines[0].contains("@orchestrator (lead)") && lines[0].contains("c_x"));
-        assert!(lines[1].contains("@developer") && !lines[1].contains("(lead)"));
-        assert!(regex::Regex::new(r"p_c  idle {6}- ").unwrap().is_match(lines[2]), "{}", lines[2]);
     }
 
     #[test]
@@ -730,13 +521,11 @@ mod tests {
     }
 
     #[test]
-    fn ls_does_not_cry_wolf_about_a_missing_self_row_in_a_crew_listing() {
+    fn ls_warns_when_no_row_is_the_callers() {
         let mut other = pane();
         other["self"] = json!(false);
-        other["crew"] = json!("c_x");
-        other["handle"] = json!("dev");
-        assert!(ls(json!([other.clone()]), &[]).contains("WARNING"));
-        assert!(!ls(json!([other]), &["--crew"]).contains("WARNING"));
-        assert_eq!(ls(json!([]), &["--crew"]), "No crew panes.");
+        assert!(ls(json!([other]), &[]).contains("WARNING"));
+        assert!(!ls(json!([pane()]), &[]).contains("WARNING"));
+        assert_eq!(ls(json!([]), &[]), "No panes.");
     }
 }

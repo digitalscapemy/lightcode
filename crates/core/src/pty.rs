@@ -19,15 +19,25 @@ use regex::bytes::Regex;
 
 use crate::agents::{StatusVia, agent};
 use crate::inherited_env::is_claude_session_var;
-use crate::ps_quote::ps_native_arg_safe;
 use crate::quiet_status::QuietWatcher;
 use crate::shell::{ShellInfo, ShellIntegration, path_key};
 use crate::shortcuts::{load_shortcuts, with_startup_shortcuts};
 use crate::tool_check::{current_path, refresh_process_path};
 use crate::types::{PaneStatus, StatusSource, StatusUpdate};
 
-/// Set per pane from SpawnOptions crew/agent; never inherited from outside.
-const CREW_ENV: &[&str] = &["LIGHTCODE_CREW", "LIGHTCODE_HANDLE", "LIGHTCODE_LEAD", "LIGHTCODE_AGENT"];
+/// Never inherited from outside. LIGHTCODE_AGENT is set per pane from
+/// SpawnOptions; the rest are what an older Light Code (with orchestras and
+/// squads) put in its panes, and a Light Code started from one of those panes
+/// must not carry them on.
+const CREW_ENV: &[&str] = &[
+    "LIGHTCODE_CREW",
+    "LIGHTCODE_HANDLE",
+    "LIGHTCODE_LEAD",
+    "LIGHTCODE_AGENT",
+    "LIGHTCODE_ROLE",
+    "LIGHTCODE_ROLE_PROMPT",
+    "LIGHTCODE_SQUAD_DIR",
+];
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -117,30 +127,12 @@ impl EnvMap {
     }
 }
 
-/// A squad role a pane plays, read by the `claude` wrapper at every launch.
-#[derive(Clone, Debug, Default)]
-pub struct RoleEnv {
-    pub id: String,
-    pub prompt: String,
-    pub squad_dir: String,
-}
-
-/// The orchestra a pane plays in.
-#[derive(Clone, Debug, Default)]
-pub struct CrewEnv {
-    pub id: String,
-    pub handle: String,
-    pub lead: bool,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct SpawnOptions {
     pub pane_id: String,
     pub cwd: Option<String>,
     pub cols: u16,
     pub rows: u16,
-    pub role: Option<RoleEnv>,
-    pub crew: Option<CrewEnv>,
     pub agent: Option<String>,
 }
 
@@ -161,8 +153,6 @@ pub struct EnvInputs<'a> {
     pub lc_env: Vec<(String, String)>,
     pub pane_id: &'a str,
     pub lc_token: Option<&'a str>,
-    pub role: Option<&'a RoleEnv>,
-    pub crew: Option<&'a CrewEnv>,
     pub agent: Option<&'a str>,
 }
 
@@ -170,9 +160,9 @@ pub struct EnvInputs<'a> {
 ///
 /// A Light Code started from inside a Light Code pane inherits that pane's lc
 /// token and socket. Left in place they would reach the outer app and pass as
-/// the outer pane, so only what this instance issues may stand. Likewise who
-/// the outer pane was (crew, handle, lead), and the markers of an outer Claude
-/// Code session (see inherited_env).
+/// the outer pane, so only what this instance issues may stand. Likewise
+/// what an older Light Code said about the outer pane (CREW_ENV), and the
+/// markers of an outer Claude Code session (see inherited_env).
 pub fn build_env(i: EnvInputs) -> EnvMap {
     let mut env = EnvMap::new(i.windows);
     for (k, v) in i.inherited {
@@ -200,21 +190,6 @@ pub fn build_env(i: EnvInputs) -> EnvMap {
     // public (`lc ls` prints it); the token is known only to this pty.
     if let Some(t) = i.lc_token {
         env.set("LIGHTCODE_LC_TOKEN", t);
-    }
-    if let Some(role) = i.role {
-        env.set("LIGHTCODE_ROLE", role.id.clone());
-        // Windows: the wrapper hands this to claude.exe as an argument; a `"`
-        // in a repo's roles.json must not split it.
-        let prompt = if i.windows { ps_native_arg_safe(&role.prompt) } else { role.prompt.clone() };
-        env.set("LIGHTCODE_ROLE_PROMPT", prompt);
-        env.set("LIGHTCODE_SQUAD_DIR", role.squad_dir.clone());
-    }
-    if let Some(crew) = i.crew {
-        env.set("LIGHTCODE_CREW", crew.id.clone());
-        env.set("LIGHTCODE_HANDLE", crew.handle.clone());
-        if crew.lead {
-            env.set("LIGHTCODE_LEAD", "1");
-        }
     }
     if let Some(a) = i.agent {
         env.set("LIGHTCODE_AGENT", a);
@@ -340,8 +315,6 @@ impl PtyManager {
             lc_env: shell_cfg.lc_env(socket.as_deref()),
             pane_id: &o.pane_id,
             lc_token: token.as_deref(),
-            role: o.role.as_ref(),
-            crew: o.crew.as_ref(),
             agent: o.agent.as_deref(),
         });
         debug_assert!(env.get(&path_key()).is_some() || !cfg!(windows));
@@ -558,8 +531,6 @@ mod tests {
             lc_env: vec![],
             pane_id: "p_1",
             lc_token: None,
-            role: None,
-            crew: None,
             agent: None,
         }
     }
@@ -575,6 +546,7 @@ mod tests {
                 ("LIGHTCODE_LC_SOCKET", "outer.sock"),
                 ("LIGHTCODE_CREW", "c1"),
                 ("LIGHTCODE_LEAD", "1"),
+                ("LIGHTCODE_ROLE_PROMPT", "You review."),
                 ("CLAUDECODE", "1"),
                 ("CLAUDE_CONFIG_DIR", "/me/.claude-1"),
             ],
@@ -582,7 +554,7 @@ mod tests {
         ));
         assert_eq!(env.get("HOME"), Some("/home/me"));
         assert_eq!(env.get("CLAUDE_CONFIG_DIR"), Some("/me/.claude-1"));
-        for gone in ["LIGHTCODE_LC_TOKEN", "LIGHTCODE_LC_SOCKET", "LIGHTCODE_CREW", "LIGHTCODE_LEAD", "CLAUDECODE"] {
+        for gone in ["LIGHTCODE_LC_TOKEN", "LIGHTCODE_LC_SOCKET", "LIGHTCODE_CREW", "LIGHTCODE_LEAD", "LIGHTCODE_ROLE_PROMPT", "CLAUDECODE"] {
             assert_eq!(env.get(gone), None, "{gone}");
         }
         assert_eq!(env.get("LIGHTCODE_PANE"), Some("p_1"));
@@ -600,21 +572,16 @@ mod tests {
     }
 
     #[test]
-    fn issued_identity_role_and_crew_are_set_only_when_given() {
+    fn issued_identity_and_agent_are_set_only_when_given() {
         let shell = ShellInfo { file: "sh".into(), args: vec![], env: vec![] };
-        let role = RoleEnv { id: "reviewer".into(), prompt: "Say \"hi\"".into(), squad_dir: "/r/.squad".into() };
-        let crew = CrewEnv { id: "c9".into(), handle: "w1".into(), lead: false };
+        let env = build_env(inputs(&shell, vec![], true));
+        assert_eq!(env.get("LIGHTCODE_LC_TOKEN"), None);
+        assert_eq!(env.get("LIGHTCODE_AGENT"), None);
         let mut i = inputs(&shell, vec![], true);
         i.lc_token = Some("tok");
-        i.role = Some(&role);
-        i.crew = Some(&crew);
         i.agent = Some("codex");
         let env = build_env(i);
         assert_eq!(env.get("LIGHTCODE_LC_TOKEN"), Some("tok"));
-        assert_eq!(env.get("LIGHTCODE_ROLE"), Some("reviewer"));
-        assert!(!env.get("LIGHTCODE_ROLE_PROMPT").unwrap().contains('"'), "Windows prompt is made argument-safe");
-        assert_eq!(env.get("LIGHTCODE_HANDLE"), Some("w1"));
-        assert_eq!(env.get("LIGHTCODE_LEAD"), None);
         assert_eq!(env.get("LIGHTCODE_AGENT"), Some("codex"));
     }
 

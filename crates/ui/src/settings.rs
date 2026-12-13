@@ -523,7 +523,7 @@ impl SettingsView {
             ))
             .child(setting_row(
                 "Agent CLI (lc)",
-                "Lets an agent run `lc` to drive other panes, as the Orchestra does. Panes it drives are marked. Off means nothing is listening.",
+                "Lets an agent run `lc` to drive other panes. Panes it drives are marked. Off means nothing is listening.",
                 switch("lc-switch", lc_on).on_click(cx.listener(move |v, _, _, cx| v.set_lc(!lc_on, cx))),
             ))
     }

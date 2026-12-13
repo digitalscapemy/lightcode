@@ -248,7 +248,7 @@ pub fn menu(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Stateful<Div> {
     card
 }
 
-/// A labelled on/off switch row, as the settings and orchestra panels use.
+/// A labelled on/off switch row, as the settings panel uses.
 pub fn toggle_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

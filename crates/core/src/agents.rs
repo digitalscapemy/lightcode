@@ -1,16 +1,14 @@
-//! Agents: what it takes to start one in a pane, and to answer and stop it.
+//! Agents: what it takes to start one in a pane, and to stop it.
 //!
 //! One entry per agent the app knows how to drive. Everything that differs
 //! between agents lives here and nowhere else: how its command line is built,
-//! which keys answer its permission prompt, which key stops a turn. A caller
-//! asks the table rather than growing an `if claude`.
+//! which key stops a turn. A caller asks the table rather than growing an
+//! `if claude`.
 //!
-//! Claude Code is the one agent whose status the app reads exactly (its hooks),
-//! and the one whose prompt keys have been looked at. Codex and Gemini are
-//! started, stopped and watched (their status is a guess from the terminal,
-//! quiet_status, shown as ≈) but never approved for: nobody has read their
-//! menus. A plain shell is listed too, so a picker can open a worker that runs
-//! nothing at all.
+//! Claude Code is the one agent whose status the app reads exactly (its hooks).
+//! Codex and Gemini are started, stopped and watched (their status is a guess
+//! from the terminal, quiet_status, shown as ≈). A plain shell is listed too,
+//! for a pane that runs nothing at all.
 
 use crate::ps_quote::{ps_native_arg_safe, ps_single_quote};
 
@@ -37,14 +35,11 @@ pub fn quote_prompt(prompt: &str, windows: bool) -> String {
     if windows { ps_single_quote(&ps_native_arg_safe(&flat)) } else { format!("'{}'", flat.replace('\'', "'\\''")) }
 }
 
-pub struct LaunchOptions<'a> {
+pub struct LaunchOptions {
     /// Start in a mode that proposes rather than edits.
     pub plan: bool,
     /// The pane runs PowerShell: quote for it (see quote_prompt).
     pub windows: bool,
-    /// The squad role's full prompt, for an agent that takes it as its first
-    /// message. Ignored by one whose wrapper applies it (Claude).
-    pub role_prompt: Option<&'a str>,
 }
 
 /// How the app learns what the agent is doing.
@@ -54,21 +49,6 @@ pub enum StatusVia {
     Heuristic,
     /// A shell has no turns.
     None,
-}
-
-/// How a squad role reaches the agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RolePromptVia {
-    /// The generated wrapper re-applies it at every launch.
-    Wrapper,
-    /// It rides in front of the first message.
-    FirstMessage,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Approve {
-    pub yes: &'static str,
-    pub no: &'static str,
 }
 
 pub struct AgentAdapter {
@@ -81,32 +61,13 @@ pub struct AgentAdapter {
     /// nothing: the pane is left at its shell.
     pub launch: fn(Option<&str>, &LaunchOptions) -> String,
     pub status: StatusVia,
-    pub role_prompt_via: RolePromptVia,
     /// The key that stops the turn it is in the middle of.
     pub interrupt: &'static str,
-    /// The keys that answer its permission prompt. None means nobody has read
-    /// that menu, and approving through the app is refused rather than guessed:
-    /// a wrong guess picks some row nobody has read, and it could be "yes, and
-    /// don't ask again".
-    pub approve: Option<Approve>,
     /// Written from the agent's documentation and never run here.
     pub untested: bool,
 }
 
-/// The prompt an agent without the wrapper is started on: the role first, then
-/// the task. With a role and no task, the role alone: the agent takes it as a
-/// turn and then waits, which is the closest it can come to a system prompt.
-pub fn first_message(prompt: Option<&str>, role_prompt: Option<&str>) -> Option<String> {
-    match (role_prompt.filter(|r| !r.is_empty()), prompt) {
-        (None, p) => p.map(String::from),
-        (Some(role), None) => Some(format!("{role}\n\nWait for your first task.")),
-        (Some(role), Some(p)) => Some(format!("{role}\n\nYour task: {p}")),
-    }
-}
-
-/// Claude Code. Its permission menu numbers its rows (1 is "Yes") and takes
-/// Esc as "No, and tell Claude what to do differently". Esc also stops a turn
-/// without ending the session.
+/// Claude Code. Esc stops a turn without ending the session.
 pub static CLAUDE: AgentAdapter = AgentAdapter {
     id: "claude",
     label: "Claude Code",
@@ -119,9 +80,7 @@ pub static CLAUDE: AgentAdapter = AgentAdapter {
         }
     },
     status: StatusVia::Hooks,
-    role_prompt_via: RolePromptVia::Wrapper,
     interrupt: "\x1b",
-    approve: Some(Approve { yes: "1", no: "\x1b" }),
     untested: false,
 };
 
@@ -134,15 +93,13 @@ pub static CODEX: AgentAdapter = AgentAdapter {
     bin: "codex",
     launch: |prompt, o| {
         let mode = if o.plan { "-s read-only -a on-request" } else { "-a on-request" };
-        match first_message(prompt, o.role_prompt) {
+        match prompt {
             None => format!("codex {mode}"),
-            Some(first) => format!("codex {mode} {}", quote_prompt(&first, o.windows)),
+            Some(p) => format!("codex {mode} {}", quote_prompt(p, o.windows)),
         }
     },
     status: StatusVia::Heuristic,
-    role_prompt_via: RolePromptVia::FirstMessage,
     interrupt: "\x03",
-    approve: None,
     untested: false,
 };
 
@@ -155,28 +112,24 @@ pub static GEMINI: AgentAdapter = AgentAdapter {
     bin: "gemini",
     launch: |prompt, o| {
         let mode = if o.plan { " --approval-mode plan" } else { "" };
-        match first_message(prompt, o.role_prompt) {
+        match prompt {
             None => format!("gemini{mode}"),
-            Some(first) => format!("gemini{mode} -i {}", quote_prompt(&first, o.windows)),
+            Some(p) => format!("gemini{mode} -i {}", quote_prompt(p, o.windows)),
         }
     },
     status: StatusVia::Heuristic,
-    role_prompt_via: RolePromptVia::FirstMessage,
     interrupt: "\x03",
-    approve: None,
     untested: true,
 };
 
-/// A plain shell: a worker that runs nothing until somebody types into it.
+/// A plain shell: a pane that runs nothing until somebody types into it.
 pub static SHELL: AgentAdapter = AgentAdapter {
     id: "shell",
     label: "Shell",
     bin: "",
     launch: |_, _| String::new(),
     status: StatusVia::None,
-    role_prompt_via: RolePromptVia::FirstMessage,
     interrupt: "\x03",
-    approve: None,
     untested: false,
 };
 
@@ -186,8 +139,7 @@ pub static AGENTS: [&AgentAdapter; 4] = [&CLAUDE, &CODEX, &GEMINI, &SHELL];
 /// The default agent: what a pane that names none is running, if anything.
 pub const DEFAULT_AGENT: &str = "claude";
 
-/// The adapter for an id, exactly. Use this for anything that types an answer
-/// into a prompt: falling back there would be guessing at a menu.
+/// The adapter for an id, exactly.
 pub fn agent(id: &str) -> Option<&'static AgentAdapter> {
     AGENTS.iter().copied().find(|a| a.id == id)
 }
@@ -210,8 +162,8 @@ mod tests {
 
     const POSIX: bool = false;
     const WINDOWS: bool = true;
-    fn opts(plan: bool, windows: bool, role: Option<&str>) -> LaunchOptions<'_> {
-        LaunchOptions { plan, windows, role_prompt: role }
+    fn opts(plan: bool, windows: bool) -> LaunchOptions {
+        LaunchOptions { plan, windows }
     }
     fn run(a: &AgentAdapter, p: Option<&str>, o: LaunchOptions) -> String {
         (a.launch)(p, &o)
@@ -219,80 +171,53 @@ mod tests {
 
     #[test]
     fn claude_launches_with_the_prompt_as_one_argument() {
-        assert_eq!(run(&CLAUDE, Some("do it"), opts(false, POSIX, None)), "claude 'do it'");
-        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, POSIX, None)), "claude 'don'\\''t'");
-        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, WINDOWS, None)), "claude 'don''t '");
+        assert_eq!(run(&CLAUDE, Some("do it"), opts(false, POSIX)), "claude 'do it'");
+        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, POSIX)), "claude 'don'\\''t'");
+        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, WINDOWS)), "claude 'don''t '");
     }
 
     #[test]
     fn claude_plan_mode_and_empty_start() {
-        assert_eq!(run(&CLAUDE, Some("do it"), opts(true, POSIX, None)), "claude --permission-mode plan 'do it'");
-        assert_eq!(run(&CLAUDE, None, opts(false, POSIX, None)), "claude");
-        assert_eq!(run(&CLAUDE, None, opts(true, POSIX, None)), "claude --permission-mode plan");
+        assert_eq!(run(&CLAUDE, Some("do it"), opts(true, POSIX)), "claude --permission-mode plan 'do it'");
+        assert_eq!(run(&CLAUDE, None, opts(false, POSIX)), "claude");
+        assert_eq!(run(&CLAUDE, None, opts(true, POSIX)), "claude --permission-mode plan");
     }
 
     #[test]
-    fn claude_role_status_and_keys() {
-        assert_eq!(CLAUDE.role_prompt_via, RolePromptVia::Wrapper);
+    fn claude_status_and_keys() {
         assert_eq!(CLAUDE.status, StatusVia::Hooks);
-        assert_eq!(CLAUDE.approve, Some(Approve { yes: "1", no: "\x1b" }));
         assert_eq!(CLAUDE.interrupt, "\x1b");
     }
 
     #[test]
     fn codex_asks_before_acting_and_is_read_only_in_plan_mode() {
-        assert_eq!(run(&CODEX, Some("do it"), opts(false, POSIX, None)), "codex -a on-request 'do it'");
-        assert_eq!(run(&CODEX, Some("do it"), opts(true, POSIX, None)), "codex -s read-only -a on-request 'do it'");
-        assert_eq!(run(&CODEX, None, opts(false, POSIX, None)), "codex -a on-request");
-        assert_eq!(run(&CODEX, Some("don't"), opts(false, WINDOWS, None)), "codex -a on-request 'don''t '");
-        assert_eq!(run(&CODEX, Some("don't"), opts(false, POSIX, None)), "codex -a on-request 'don'\\''t'");
+        assert_eq!(run(&CODEX, Some("do it"), opts(false, POSIX)), "codex -a on-request 'do it'");
+        assert_eq!(run(&CODEX, Some("do it"), opts(true, POSIX)), "codex -s read-only -a on-request 'do it'");
+        assert_eq!(run(&CODEX, None, opts(false, POSIX)), "codex -a on-request");
+        assert_eq!(run(&CODEX, Some("don't"), opts(false, WINDOWS)), "codex -a on-request 'don''t '");
+        assert_eq!(run(&CODEX, Some("don't"), opts(false, POSIX)), "codex -a on-request 'don'\\''t'");
     }
 
     #[test]
-    fn codex_takes_the_role_in_front_of_its_first_message() {
-        assert_eq!(
-            run(&CODEX, Some("fix it"), opts(false, POSIX, Some("You review."))),
-            "codex -a on-request 'You review. Your task: fix it'"
-        );
-        assert_eq!(
-            run(&CODEX, None, opts(false, POSIX, Some("You review."))),
-            "codex -a on-request 'You review. Wait for your first task.'"
-        );
+    fn codex_is_watched_by_guess_and_stopped_with_ctrl_c() {
         assert_eq!(CODEX.status, StatusVia::Heuristic);
         assert_eq!(CODEX.interrupt, "\x03");
-        assert!(CODEX.approve.is_none());
     }
 
     #[test]
     fn gemini_opens_its_interactive_session_on_the_prompt() {
-        assert_eq!(run(&GEMINI, Some("do it"), opts(false, POSIX, None)), "gemini -i 'do it'");
-        assert_eq!(run(&GEMINI, Some("do it"), opts(true, WINDOWS, None)), "gemini --approval-mode plan -i 'do it'");
-        assert_eq!(run(&GEMINI, None, opts(false, POSIX, None)), "gemini");
+        assert_eq!(run(&GEMINI, Some("do it"), opts(false, POSIX)), "gemini -i 'do it'");
+        assert_eq!(run(&GEMINI, Some("do it"), opts(true, WINDOWS)), "gemini --approval-mode plan -i 'do it'");
+        assert_eq!(run(&GEMINI, None, opts(false, POSIX)), "gemini");
         assert!(GEMINI.untested);
-        assert!(GEMINI.approve.is_none());
     }
 
     #[test]
     fn shell_launches_nothing_and_reports_nothing() {
-        assert_eq!(run(&SHELL, Some("npm test"), opts(false, POSIX, None)), "");
-        assert_eq!(run(&SHELL, None, opts(true, POSIX, Some("x"))), "");
+        assert_eq!(run(&SHELL, Some("npm test"), opts(false, POSIX)), "");
+        assert_eq!(run(&SHELL, None, opts(true, POSIX)), "");
         assert_eq!(SHELL.status, StatusVia::None);
         assert_eq!(SHELL.bin, "");
-    }
-
-    #[test]
-    fn the_role_goes_first_only_for_an_agent_that_takes_it_as_a_first_message() {
-        assert_eq!(run(&CLAUDE, Some("task"), opts(false, POSIX, Some("Role."))), "claude 'task'");
-        for a in AGENTS {
-            let line = run(a, Some("task"), opts(false, POSIX, Some("Role.")));
-            if a.role_prompt_via == RolePromptVia::FirstMessage && !line.is_empty() {
-                assert!(line.contains("Role."), "{}", a.id);
-            } else {
-                assert!(!line.contains("Role."), "{}", a.id);
-            }
-        }
-        assert_eq!(first_message(Some("task"), None).as_deref(), Some("task"));
-        assert_eq!(first_message(None, None), None);
     }
 
     #[test]
@@ -301,10 +226,10 @@ mod tests {
         assert_eq!(quote_prompt("one\r\ntwo", POSIX), "'one two'");
         assert_eq!(quote_prompt("--dangerously-skip-permissions", POSIX), "' --dangerously-skip-permissions'");
         assert_eq!(quote_prompt("  -p evil", WINDOWS), "' -p evil'");
-        let w = run(&CODEX, Some("a b\" --x \"c d"), opts(false, WINDOWS, None));
+        let w = run(&CODEX, Some("a b\" --x \"c d"), opts(false, WINDOWS));
         assert!(!w.contains('"'), "{w}");
-        let role = run(&GEMINI, Some("task"), opts(false, WINDOWS, Some("Role \"x\"\nline2")));
-        assert!(!role.contains('"') && !role.contains('\n'), "{role}");
+        let g = run(&GEMINI, Some("task \"x\"\nline2"), opts(false, WINDOWS));
+        assert!(!g.contains('"') && !g.contains('\n'), "{g}");
     }
 
     #[test]

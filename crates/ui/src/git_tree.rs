@@ -241,7 +241,7 @@ impl From<&GitBranchRow> for Counts {
 ///
 /// A branch never pushed gets `-u <remote> HEAD`, which publishes it under its
 /// own name and sets the tracking in one go, and never has to spell the branch
-/// name out. It is offered only once there is something on it: a fan-out's
+/// name out. It is offered only once there is something on it: a new worktree's
 /// fresh branches are level with main, and a Push on every one of them is noise.
 pub fn push_command(remote: Option<&str>, base: &str, branch: Option<&str>, c: &Counts) -> Option<String> {
     let (remote, branch) = (remote?, branch?);
@@ -1839,7 +1839,7 @@ mod tests {
 
     #[test]
     fn push_is_offered_only_with_something_to_push() {
-        // Fresh fan-out branch, level with main: nothing.
+        // Fresh worktree branch, level with main: nothing.
         assert_eq!(push_command(Some("origin"), "main", Some("a"), &counts(0, None, 0, 0, false)), None);
         // Unpublished with commits: publish under its own name.
         assert_eq!(push_command(Some("origin"), "main", Some("a"), &counts(2, None, 0, 0, false)).as_deref(), Some("git push -u origin HEAD"));

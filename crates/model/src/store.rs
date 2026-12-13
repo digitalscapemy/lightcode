@@ -6,14 +6,14 @@
 //! queue of pane ids the UI drains, and the debounced save became an explicit
 //! deadline the UI's clock checks: no timers in here.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use core_lc::types::{PaneStatus, StatusUpdate};
 use core_lc::usage::UsageUpdate;
 
-use crate::types::{CrewSettings, LayoutNode, PersistedState, TabState};
+use crate::types::{LayoutNode, PersistedState, TabState};
 
 /// Terminal font size, in px, shared by every pane.
 ///
@@ -45,10 +45,6 @@ pub struct AppState {
     pub git_panel_open: bool,
     /// The panel fetches from the remote every few minutes while it is open.
     pub git_auto_fetch: bool,
-    /// The Orchestra panel is docked open. Closed until asked for, and remembered.
-    pub orch_panel_open: bool,
-    /// What the person has allowed each crew, by crew id. Empty for most people.
-    pub crew_settings: BTreeMap<String, CrewSettings>,
 }
 
 impl Default for AppState {
@@ -60,27 +56,8 @@ impl Default for AppState {
             font_size: FONT_SIZE_DEFAULT,
             git_panel_open: false,
             git_auto_fetch: true,
-            orch_panel_open: false,
-            crew_settings: BTreeMap::new(),
         }
     }
-}
-
-/// The last text typed into a crew member from outside it, and by whom.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LastSent {
-    pub text: String,
-    /// When (ms).
-    pub at: u64,
-    pub by: String,
-}
-
-/// One crew setting, as the Orchestra panel toggles it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrewSettingKey {
-    LeadMayApprove,
-    Strict,
-    Paused,
 }
 
 #[derive(Debug, Default)]
@@ -101,34 +78,15 @@ pub struct Store {
 
     /// Panes where an agent has been asked for but has not reported yet.
     ///
-    /// A fan-out queues `claude` and returns; the agent needs a second or two
-    /// more before its first hook arrives and the pane gains a status. In that
-    /// window `lc wait --for idle` used to refuse the pane outright ("no agent is
-    /// running") which broke the documented fan-then-wait sequence for anyone
-    /// quick enough to run it back to back. Knowing that we asked is the honest
-    /// difference between "there is no agent here" and "there is not one yet".
+    /// A message `lc send` typed in needs a second or two before the agent's
+    /// next hook arrives and the pane's status moves. In that window `lc wait
+    /// --for idle` could return on the status left over from the turn before.
+    /// Knowing that we asked is the honest difference between "there is no
+    /// agent here" and "there is not one yet".
     pub expecting_agent: HashSet<String>,
 
     /// Latest token usage per pane (ephemeral: mirrors what the badge shows).
     pub pane_usage: HashMap<String, UsageUpdate>,
-
-    // What an orchestra's worker cards show beyond status. Ephemeral, and kept
-    // only for panes in a crew: nothing writes here for a plain pane. Every
-    // entry has to go when its pane does: see forget_crew_signals, which
-    // closing a pane, closing a tab and a layout's dropped panes all call.
-    /// When each crew member last printed anything (ms).
-    pub last_output_at: HashMap<String, u64>,
-    /// The last line on each crew member's screen that says something.
-    pub pane_last_line: HashMap<String, String>,
-    /// The last text typed into each crew member from outside it, and by whom.
-    pub last_sent: HashMap<String, LastSent>,
-    /// Crew members with a report filed that nobody has looked at yet.
-    pub report_landed: HashSet<String>,
-    /// Crew members brought back by a restart and silent since. A restart gives
-    /// every pane a fresh shell and starts no agent in it, so the card says so
-    /// ("restored, agent not running") rather than "no agent", which would read
-    /// as though the worker had never had one. Cleared by the pane's first status.
-    pub restored_quiet: HashSet<String>,
 
     /// Panes whose state may have moved since the UI last looked.
     status_notes: Vec<String>,
@@ -210,31 +168,21 @@ impl Store {
 
     /// Record a status report; returns the status the pane had before.
     ///
-    /// The store's part of app.applyStatus. An agent a fan-out asked for has
+    /// The store's part of app.applyStatus. An agent somebody asked for has
     /// now reported, so the pane is no longer merely expected to have one. Left
     /// set, it would make `lc wait --for idle` hang for ever on a pane whose
     /// agent has since finished and exited, because that pane reports `idle`
-    /// and the expectation says to keep waiting. And something is running in it
-    /// again, so a restored card stops saying otherwise.
+    /// and the expectation says to keep waiting.
     pub fn note_status(&mut self, u: StatusUpdate) -> Option<PaneStatus> {
         if u.status != PaneStatus::Idle {
             self.expecting_agent.remove(&u.pane_id);
         }
-        self.restored_quiet.remove(&u.pane_id);
         self.pane_status.insert(u.pane_id.clone(), u).map(|p| p.status)
     }
 
     /// The command queued for a pane's first prompt, taken so it runs once.
     pub fn take_pending_command(&mut self, pane_id: &str) -> Option<String> {
         self.pending_command.remove(pane_id)
-    }
-
-    pub fn forget_crew_signals(&mut self, pane_id: &str) {
-        self.last_output_at.remove(pane_id);
-        self.pane_last_line.remove(pane_id);
-        self.last_sent.remove(pane_id);
-        self.report_landed.remove(pane_id);
-        self.restored_quiet.remove(pane_id);
     }
 
     /// The most attention-worthy status across a tab's panes (drives the tab dot).
@@ -270,43 +218,6 @@ impl Store {
         self.state.tabs.iter_mut().find(|t| contains_pane(t, pane_id))
     }
 
-    // ---- crew settings ----
-
-    pub fn crew_settings(&self, crew_id: &str) -> Option<&CrewSettings> {
-        self.state.crew_settings.get(crew_id)
-    }
-
-    pub fn crew_paused(&self, crew_id: &str) -> bool {
-        self.crew_settings(crew_id).and_then(|s| s.paused) == Some(true)
-    }
-
-    pub fn crew_strict(&self, crew_id: &str) -> bool {
-        self.crew_settings(crew_id).and_then(|s| s.strict) == Some(true)
-    }
-
-    /// Settings are stored only while true, and a crew with none left has no
-    /// entry at all, so the state file of a crew nobody has changed says
-    /// nothing about it. (Was app.ts writeCrewSetting.)
-    pub fn write_crew_setting(&mut self, crew_id: &str, key: CrewSettingKey, on: bool) {
-        let mut settings = self.state.crew_settings.get(crew_id).cloned().unwrap_or_default();
-        let slot = match key {
-            CrewSettingKey::LeadMayApprove => &mut settings.lead_may_approve,
-            CrewSettingKey::Strict => &mut settings.strict,
-            CrewSettingKey::Paused => &mut settings.paused,
-        };
-        *slot = if on { Some(true) } else { None };
-        if settings == CrewSettings::default() {
-            self.state.crew_settings.remove(crew_id);
-        } else {
-            self.state.crew_settings.insert(crew_id.to_string(), settings);
-        }
-    }
-
-    /// A crew disbanded: what the person had allowed it goes with it.
-    pub fn remove_crew_settings(&mut self, crew_id: &str) {
-        self.state.crew_settings.remove(crew_id);
-    }
-
     // ---- persistence ----
 
     /// The state as saved to state.json.
@@ -320,17 +231,11 @@ impl Store {
             font_size: Some(s.font_size as f64),
             git_panel_open: Some(s.git_panel_open),
             git_auto_fetch: Some(s.git_auto_fetch),
-            // Only while open, like crew_settings below: a state file that never
-            // had an orchestra in it stays exactly what it was.
-            orch_panel_open: s.orch_panel_open.then_some(true),
-            // Only once some crew has a setting, so the state file of somebody
-            // who has never opened an orchestra is byte for byte what it was.
-            crew_settings: (!s.crew_settings.is_empty()).then(|| s.crew_settings.clone()),
         }
     }
 
     /// Take the saved settings back (the settings half of app.restore). Tabs,
-    /// pane ids and crews are rebuilt by the layout code, not here.
+    /// pane ids are rebuilt by the layout code, not here.
     ///
     /// Before any pane is built: a pane reads the font size at construction.
     pub fn restore_settings(&mut self, p: &PersistedState) {
@@ -342,8 +247,6 @@ impl Store {
         }
         self.state.git_panel_open = p.git_panel_open.unwrap_or(false);
         self.state.git_auto_fetch = p.git_auto_fetch.unwrap_or(true);
-        self.state.orch_panel_open = p.orch_panel_open.unwrap_or(false);
-        self.state.crew_settings = p.crew_settings.clone().unwrap_or_default();
     }
 
     /// Debounced save: call after every mutation. The save falls due
@@ -376,7 +279,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Orientation, PaneNode, PaneNodeCrew, SplitNode};
+    use crate::types::{Orientation, PaneNode, SplitNode};
 
     fn tab(id: &str, layout: LayoutNode) -> TabState {
         TabState { id: id.into(), name: id.into(), project_path: "C:\\p".into(), layout }
@@ -436,13 +339,11 @@ mod tests {
     // An idle report is not the agent arriving: a pane whose agent exited
     // reports idle, and must not end an expectation a fresh launch set.
     #[test]
-    fn a_report_clears_the_expectation_unless_it_is_idle_and_ends_restored_quiet() {
+    fn a_report_clears_the_expectation_unless_it_is_idle() {
         let mut s = Store::new();
         s.expecting_agent.insert("a".into());
-        s.restored_quiet.insert("a".into());
         assert_eq!(s.note_status(status("a", PaneStatus::Idle)), None);
         assert!(s.expecting_agent.contains("a"));
-        assert!(!s.restored_quiet.contains("a"));
         assert_eq!(s.note_status(status("a", PaneStatus::Working)), Some(PaneStatus::Idle));
         assert!(!s.expecting_agent.contains("a"));
     }
@@ -466,71 +367,15 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_crew_signals_clears_every_map_for_that_pane_only() {
-        let mut s = Store::new();
-        for id in ["a", "b"] {
-            s.last_output_at.insert(id.into(), 1);
-            s.pane_last_line.insert(id.into(), "x".into());
-            s.last_sent.insert(id.into(), LastSent { text: "hi".into(), at: 1, by: "@lead".into() });
-            s.report_landed.insert(id.into());
-            s.restored_quiet.insert(id.into());
-        }
-        s.forget_crew_signals("a");
-        assert!(!s.last_output_at.contains_key("a"));
-        assert!(!s.pane_last_line.contains_key("a"));
-        assert!(!s.last_sent.contains_key("a"));
-        assert!(!s.report_landed.contains("a"));
-        assert!(!s.restored_quiet.contains("a"));
-        assert!(s.last_output_at.contains_key("b"));
-        assert!(s.last_sent.contains_key("b"));
-        assert!(s.report_landed.contains("b"));
-    }
-
-    #[test]
-    fn crew_settings_are_stored_only_while_true() {
-        let mut s = Store::new();
-        s.write_crew_setting("c_a", CrewSettingKey::Strict, true);
-        assert!(s.crew_strict("c_a"));
-        s.write_crew_setting("c_a", CrewSettingKey::Paused, true);
-        assert!(s.crew_paused("c_a"));
-        s.write_crew_setting("c_a", CrewSettingKey::Strict, false);
-        assert_eq!(s.crew_settings("c_a").unwrap().strict, None);
-        s.write_crew_setting("c_a", CrewSettingKey::Paused, false);
-        assert!(s.crew_settings("c_a").is_none(), "a crew with no settings has no entry");
-        s.write_crew_setting("c_b", CrewSettingKey::LeadMayApprove, false);
-        assert!(s.state.crew_settings.is_empty());
-        s.write_crew_setting("c_b", CrewSettingKey::LeadMayApprove, true);
-        s.remove_crew_settings("c_b");
-        assert!(s.state.crew_settings.is_empty());
-    }
-
-    // Somebody who never opened an orchestra gets the state file they always had.
-    #[test]
-    fn serialize_leaves_out_orchestra_fields_until_they_are_used() {
-        let mut s = Store::new();
-        let json = serde_json::to_string(&s.serialize()).unwrap();
-        assert!(!json.contains("orchPanelOpen"));
-        assert!(!json.contains("crewSettings"));
-        assert!(json.contains(r#""gitAutoFetch":true"#));
-        s.state.orch_panel_open = true;
-        s.write_crew_setting("c_a", CrewSettingKey::Strict, true);
-        let json = serde_json::to_string(&s.serialize()).unwrap();
-        assert!(json.contains(r#""orchPanelOpen":true"#));
-        assert!(json.contains(r#""crewSettings":{"c_a":{"strict":true}}"#));
-    }
-
-    #[test]
     fn state_survives_a_save_and_a_restore() {
         let mut s = Store::new();
-        let mut lead = PaneNode::new("p1");
-        lead.crew = Some(PaneNodeCrew { id: "c_a".into(), handle: "lead".into(), lead: true, strip_collapsed: false });
-        s.state.tabs = vec![tab("t1", LayoutNode::Pane(lead))];
+        let mut pane = PaneNode::new("p1");
+        pane.agent = Some("codex".into());
+        s.state.tabs = vec![tab("t1", LayoutNode::Pane(pane))];
         s.state.active_tab_id = Some("t1".into());
         s.state.font_size = 18;
         s.state.git_panel_open = true;
         s.state.git_auto_fetch = false;
-        s.state.orch_panel_open = true;
-        s.write_crew_setting("c_a", CrewSettingKey::LeadMayApprove, true);
         let json = serde_json::to_string(&s.serialize()).unwrap();
 
         let back: PersistedState = serde_json::from_str(&json).unwrap();
@@ -539,8 +384,6 @@ mod tests {
         assert_eq!(r.state.font_size, 18);
         assert!(r.state.git_panel_open);
         assert!(!r.state.git_auto_fetch);
-        assert!(r.state.orch_panel_open);
-        assert_eq!(r.state.crew_settings, s.state.crew_settings);
         assert_eq!(back.tabs, s.state.tabs);
         assert_eq!(back.active_tab_id.as_deref(), Some("t1"));
     }
@@ -555,8 +398,6 @@ mod tests {
         assert_eq!(r.state.font_size, FONT_SIZE_DEFAULT);
         assert!(!r.state.git_panel_open);
         assert!(r.state.git_auto_fetch, "absent means on");
-        assert!(!r.state.orch_panel_open);
-        assert!(r.state.crew_settings.is_empty());
         let wild: PersistedState = serde_json::from_str(r#"{"version":1,"tabs":[],"fontSize":200}"#).unwrap();
         r.restore_settings(&wild);
         assert_eq!(r.state.font_size, FONT_SIZE_MAX);

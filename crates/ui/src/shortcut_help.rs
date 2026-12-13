@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn groups_keep_the_palette_order() {
         let headings: Vec<&str> = sections(false).iter().map(|s| s.heading).collect();
-        assert_eq!(headings, ["General", "Tabs & panes", "Navigate", "Agents", "Panels", "Layout", "View"]);
+        assert_eq!(headings, ["General", "Tabs & panes", "Navigate", "Panels", "Layout", "View"]);
         let general = &sections(false)[0];
         assert_eq!(general.rows[0], ("Command palette".to_string(), "Ctrl+Shift+P".to_string()));
     }

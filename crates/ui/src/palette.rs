@@ -13,7 +13,7 @@
 //!   it too, so a command and its key are written down once.
 //! - [`run_action`]: run one [`PaletteAction`] against the workspace.
 //! - [`set_panel_router`]: the integrator routes every [`PanelRequest`] (views
-//!   other modules own: setup, usage, settings, about, squad, crew actions...).
+//!   other modules own: setup, usage, settings, about...).
 //!   Until one is set, a request shows an "not available yet" toast.
 
 use std::path::{Path, PathBuf};
@@ -39,17 +39,6 @@ use crate::workspace::{Workspace, key_event};
 
 // ---------- what a command does ----------
 
-/// What the pane menu's crew rows can ask of a pane's crew. The app decides
-/// which apply (see `pane_menu::crew_rows`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrewAction {
-    Conduct,
-    AddWorker,
-    Link,
-    Unlink,
-    Agent,
-}
-
 /// Views and flows other modules own. The palette and the pane menu ask for
 /// them; the integrator answers through [`set_panel_router`].
 #[derive(Clone, Debug, PartialEq)]
@@ -68,14 +57,10 @@ pub enum PanelRequest {
     About,
     /// Ask the updater to check now.
     CheckUpdates,
-    /// New orchestra from preset roles (squad_ui.rs).
-    Squad,
     /// Toggle auto-continue (the babysitter) for this pane.
     ToggleAutoContinue { pane_id: String },
     /// "Remove This Worktree...": ask, remove the checkout, close the pane.
     RemoveWorktree { pane_id: String, worktree: PathBuf },
-    /// One of the pane menu's crew rows.
-    Crew { pane_id: String, action: CrewAction },
 }
 
 impl PanelRequest {
@@ -89,10 +74,8 @@ impl PanelRequest {
             PanelRequest::Settings => "Settings",
             PanelRequest::About => "About",
             PanelRequest::CheckUpdates => "Check for updates",
-            PanelRequest::Squad => "Squad",
             PanelRequest::ToggleAutoContinue { .. } => "Auto-continue",
             PanelRequest::RemoveWorktree { .. } => "Remove worktree",
-            PanelRequest::Crew { .. } => "Orchestra",
         }
     }
 }
@@ -221,20 +204,8 @@ pub fn workspace_commands() -> Vec<Command<CommandCtx>> {
         key_cmd("pane-up", "Focus pane above", G::Navigate, A::PaneUp),
         key_cmd("pane-down", "Focus pane below", G::Navigate, A::PaneDown),
         key_cmd("attention", "Jump to the pane that needs you", G::Navigate, A::PaneAttention).keywords("waiting approval attention"),
-        // Agents
-        key_cmd("fan-out", "Fan-out: one task, several agents", G::Agents, A::FanOut)
-            .icon("fanOut")
-            .keywords("worktrees parallel branches"),
-        panel("squad", "New orchestra from preset roles (Squad)", G::Agents, PanelRequest::Squad)
-            .icon("squad")
-            .keywords("squad roles developer reviewer security devops"),
-        key_cmd("orchestra", "Orchestra panel", G::Agents, A::OrchPanel).icon("orchestra").keywords("lead workers crew conduct"),
-        key_cmd("approve", "Approve the waiting worker", G::Agents, A::CrewApprove).icon("check").keywords("yes permission prompt"),
         // Panels
         key_cmd("worktrees", "Worktrees panel", G::Panels, A::GitTree).icon("worktrees").keywords("git tree branches"),
-        key_cmd("mission", "Mission Control", G::Panels, A::MissionControl)
-            .icon("mission")
-            .keywords("all sessions broadcast overview"),
         // Layout
         key_cmd("layout", "Choose pane layout", G::Layout, A::LayoutPicker).icon("layout").keywords("grid split arrange"),
         // View
@@ -465,11 +436,7 @@ pub fn icon_glyph(name: &str) -> &'static str {
         "maximize" => "\u{25a2}",
         "close" => "\u{00d7}",
         "repeat" => "\u{21bb}",
-        "fanOut" => "\u{2442}",
-        "squad" | "orchestra" => "\u{266a}",
-        "check" => "\u{2713}",
         "worktrees" => "\u{2387}",
-        "mission" => "\u{25a6}",
         "layout" => "\u{25a4}",
         "terminal" => ">",
         _ => "\u{203a}",

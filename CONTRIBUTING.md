@@ -42,7 +42,7 @@ away from your real tabs.
 
 ```
 crates/core    backend, no UI: ptys, shells, git, agent hooks, usage, the lc server
-crates/model   app logic without UI: layouts, crews, policies, shortcuts, the changelog
+crates/model   app logic without UI: layouts, policies, shortcuts, the changelog
 crates/term    the terminal widget: alacritty_terminal plus a gpui element
 crates/ui      every view: workspace, panes, palette, dialogs, panels
 crates/app     the binary: window, wiring, data migration, update notice

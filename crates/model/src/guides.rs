@@ -108,7 +108,7 @@ pub static GUIDES: &[Guide] = &[
     Guide {
         id: "git-missing",
         title: "Install Git",
-        why: "Worktrees, Fan-out and the Worktrees panel use git. Everything else in Light Code works without it.",
+        why: "Worktrees and the Worktrees panel use git. Everything else in Light Code works without it.",
         no_admin: false,
         steps: &[
             GuideStep {

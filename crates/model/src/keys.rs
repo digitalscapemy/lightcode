@@ -21,7 +21,6 @@ pub enum ShortcutAction {
     SplitDown,
     NewTab,
     ClosePane,
-    MissionControl,
     GitTree,
     FontLarger,
     FontSmaller,
@@ -33,23 +32,19 @@ pub enum ShortcutAction {
     PaneRight,
     PaneUp,
     PaneDown,
-    CrewApprove,
-    OrchPanel,
     CommandPalette,
     ShortcutHelp,
-    FanOut,
     LayoutPicker,
     PaneMaximize,
 }
 
 impl ShortcutAction {
     /// Every action, in declaration order.
-    pub const ALL: [ShortcutAction; 23] = [
+    pub const ALL: [ShortcutAction; 19] = [
         Self::SplitRight,
         Self::SplitDown,
         Self::NewTab,
         Self::ClosePane,
-        Self::MissionControl,
         Self::GitTree,
         Self::FontLarger,
         Self::FontSmaller,
@@ -61,11 +56,8 @@ impl ShortcutAction {
         Self::PaneRight,
         Self::PaneUp,
         Self::PaneDown,
-        Self::CrewApprove,
-        Self::OrchPanel,
         Self::CommandPalette,
         Self::ShortcutHelp,
-        Self::FanOut,
         Self::LayoutPicker,
         Self::PaneMaximize,
     ];
@@ -77,7 +69,6 @@ impl ShortcutAction {
             Self::SplitDown => "split-down",
             Self::NewTab => "new-tab",
             Self::ClosePane => "close-pane",
-            Self::MissionControl => "mission-control",
             Self::GitTree => "git-tree",
             Self::FontLarger => "font-larger",
             Self::FontSmaller => "font-smaller",
@@ -89,11 +80,8 @@ impl ShortcutAction {
             Self::PaneRight => "pane-right",
             Self::PaneUp => "pane-up",
             Self::PaneDown => "pane-down",
-            Self::CrewApprove => "crew-approve",
-            Self::OrchPanel => "orch-panel",
             Self::CommandPalette => "command-palette",
             Self::ShortcutHelp => "shortcut-help",
-            Self::FanOut => "fan-out",
             Self::LayoutPicker => "layout-picker",
             Self::PaneMaximize => "pane-maximize",
         }
@@ -222,22 +210,15 @@ pub fn match_shortcut(e: &KeyEvent, mac: bool) -> Option<ShortcutAction> {
         "KeyD" | "KeyS" => Some(A::SplitDown),
         "KeyT" => Some(A::NewTab),
         "KeyW" => Some(A::ClosePane),
-        "KeyM" => Some(A::MissionControl),
         // G for git. Free, and the only letter anyone guesses for this.
         "KeyG" => Some(A::GitTree),
         // J for "jump". Deliberately not a letter the shell wants: Ctrl+J is a
         // newline in a terminal, but the Shift here keeps it clear of that.
         "KeyJ" => Some(A::PaneAttention),
-        // Y for yes: approve the permission prompt the focused orchestra is
-        // stuck on. Asks first the first time each session.
-        "KeyY" => Some(A::CrewApprove),
-        // O for orchestra: the panel of every crew in the window.
-        "KeyO" => Some(A::OrchPanel),
         // P for palette, the same key VS Code and Windows Terminal use.
         "KeyP" => Some(A::CommandPalette),
         // "?" is the key everyone tries first for help.
         "Slash" => Some(A::ShortcutHelp),
-        "KeyF" => Some(A::FanOut),
         "KeyL" => Some(A::LayoutPicker),
         "Enter" => Some(A::PaneMaximize),
         _ => None,
@@ -248,7 +229,7 @@ pub fn match_shortcut(e: &KeyEvent, mac: bool) -> Option<ShortcutAction> {
 /// the cheat-sheet all read it from here. "Mod" is Ctrl, or Cmd on macOS. A
 /// test checks every entry against [`match_shortcut`], so the text cannot
 /// promise a key that does nothing.
-pub const SHORTCUT_KEYS: [(ShortcutAction, &str); 23] = [
+pub const SHORTCUT_KEYS: [(ShortcutAction, &str); 19] = [
     (ShortcutAction::CommandPalette, "Mod+Shift+P"),
     (ShortcutAction::ShortcutHelp, "Mod+Shift+/"),
     (ShortcutAction::NewTab, "Mod+Shift+T"),
@@ -264,11 +245,7 @@ pub const SHORTCUT_KEYS: [(ShortcutAction, &str); 23] = [
     (ShortcutAction::PaneDown, "Mod+Alt+Down"),
     (ShortcutAction::PaneAttention, "Mod+Shift+J"),
     (ShortcutAction::LayoutPicker, "Mod+Shift+L"),
-    (ShortcutAction::FanOut, "Mod+Shift+F"),
-    (ShortcutAction::OrchPanel, "Mod+Shift+O"),
-    (ShortcutAction::CrewApprove, "Mod+Shift+Y"),
     (ShortcutAction::GitTree, "Mod+Shift+G"),
-    (ShortcutAction::MissionControl, "Mod+Shift+M"),
     (ShortcutAction::FontLarger, "Mod+="),
     (ShortcutAction::FontSmaller, "Mod+-"),
     (ShortcutAction::FontReset, "Mod+0"),
@@ -367,7 +344,6 @@ mod tests {
             ("KeyS", A::SplitDown),
             ("KeyT", A::NewTab),
             ("KeyW", A::ClosePane),
-            ("KeyM", A::MissionControl),
             ("KeyJ", A::PaneAttention),
         ] {
             assert_eq!(win(code, CTRL_SHIFT), Some(action), "{code}");
@@ -383,7 +359,7 @@ mod tests {
 
     #[test]
     fn ctrl_letter_without_shift_is_not_a_shortcut() {
-        for code in ["KeyE", "KeyD", "KeyT", "KeyW", "KeyM", "KeyJ"] {
+        for code in ["KeyE", "KeyD", "KeyT", "KeyW", "KeyJ"] {
             assert_eq!(win(code, CTRL), None, "{code}");
         }
     }
@@ -524,29 +500,14 @@ mod tests {
         assert_eq!(on_mac("KeyD", CTRL), None);
     }
 
-    // matchShortcut, crew approve.
-    // Y for yes. Shift keeps it clear of Ctrl+Y, which is yank in readline.
+    // The keys the removed Mission Control, Orchestra, approve and Fan-out
+    // shortcuts used are free again: they reach the terminal untouched.
     #[test]
-    fn ctrl_shift_y_approves_on_both_platforms() {
-        assert_eq!(win("KeyY", CTRL_SHIFT), Some(A::CrewApprove));
-        assert_eq!(on_mac("KeyY", META_SHIFT), Some(A::CrewApprove));
-    }
-
-    #[test]
-    fn leaves_bare_ctrl_y_to_the_shell() {
-        assert_eq!(win("KeyY", CTRL), None);
-    }
-
-    // matchShortcut, orchestra panel
-    #[test]
-    fn ctrl_shift_o_toggles_the_panel_on_both_platforms() {
-        assert_eq!(win("KeyO", CTRL_SHIFT), Some(A::OrchPanel));
-        assert_eq!(on_mac("KeyO", META_SHIFT), Some(A::OrchPanel));
-    }
-
-    #[test]
-    fn leaves_bare_ctrl_o_to_the_shell() {
-        assert_eq!(win("KeyO", CTRL), None);
+    fn the_retired_shortcut_keys_do_nothing() {
+        for code in ["KeyM", "KeyY", "KeyO", "KeyF"] {
+            assert_eq!(win(code, CTRL_SHIFT), None, "{code}");
+            assert_eq!(on_mac(code, META_SHIFT), None, "{code}");
+        }
     }
 
     // SHORTCUT_KEYS, every label is a key that works.
@@ -611,8 +572,8 @@ mod tests {
 
     // new shortcuts keep clear of terminal keys
     #[test]
-    fn needs_shift_for_p_slash_f_l_enter_on_windows() {
-        for code in ["KeyP", "Slash", "KeyF", "KeyL", "Enter"] {
+    fn needs_shift_for_p_slash_l_enter_on_windows() {
+        for code in ["KeyP", "Slash", "KeyL", "Enter"] {
             assert_eq!(win(code, CTRL), None, "{code}");
         }
     }

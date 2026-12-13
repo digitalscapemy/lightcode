@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Window};
 use model::split_tree;
 
-use crate::orch_panel::{ChoiceOption, DialogAnswer, open_choice};
+use crate::dialogs::{ChoiceOption, DialogAnswer, open_choice};
 use crate::toast::Tone;
 use crate::workspace::Workspace;
 
@@ -87,8 +87,8 @@ fn remove_all(found: &[Worktree]) -> Vec<String> {
         }
         let Some(branch) = &c.branch else { continue };
         // Lowercase -d: a branch holding commits survives and says so. An
-        // empty one is litter, and while it exists the task name it came from
-        // can never be fanned out again.
+        // empty one is litter, and while it exists its name cannot be used
+        // for a new worktree.
         if !core_lc::git::delete_branch(&repo, branch).ok {
             kept_branch.push(branch.clone());
         }

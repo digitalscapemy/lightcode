@@ -18,7 +18,7 @@ impl LcHandler for OnePane {
         reply(ok(json!({ "panes": [{
             "pane": from, "tab": "t", "status": if verified { "idle" } else { "unverified" },
             "tool": null, "contextTokens": 12000, "contextWindow": 200000, "cwd": "/repo",
-            "branch": "main", "worktree": false, "role": null, "self": true
+            "branch": "main", "worktree": false, "self": true
         }]})));
     }
 }

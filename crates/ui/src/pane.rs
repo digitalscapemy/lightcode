@@ -10,7 +10,7 @@ use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, SharedString,
     Subscription, Window, div, prelude::*, px,
 };
-use model::types::{Orientation, PaneNodeCrew};
+use model::types::Orientation;
 use term::{TermSession, TermViewEvent, TerminalView};
 
 use crate::text_input::{InputEvent, TextInput};
@@ -45,14 +45,10 @@ pub struct PaneView {
     status: Option<(PaneStatus, Option<String>, bool)>,
     usage: Option<String>,
     agent: Option<String>,
-    crew: Option<PaneNodeCrew>,
-    role_label: Option<String>,
     driven: u32,
     exited: Option<u32>,
     started: bool,
     renaming: Option<Entity<TextInput>>,
-    /// An orchestra lead's worker strip, between the header and the terminal.
-    pub strip: Option<gpui::AnyView>,
     _subs: Vec<Subscription>,
 }
 
@@ -110,13 +106,10 @@ impl PaneView {
             status: None,
             usage: None,
             agent: None,
-            crew: None,
-            role_label: None,
             driven: 0,
             exited: None,
             started: false,
             renaming: None,
-            strip: None,
             _subs: vec![sub],
         }
     }
@@ -161,16 +154,6 @@ impl PaneView {
 
     pub fn agent(&self) -> Option<&str> {
         self.agent.as_deref()
-    }
-
-    pub fn set_crew(&mut self, crew: Option<PaneNodeCrew>, cx: &mut Context<Self>) {
-        self.crew = crew;
-        cx.notify();
-    }
-
-    pub fn set_role_label(&mut self, label: Option<String>, cx: &mut Context<Self>) {
-        self.role_label = label;
-        cx.notify();
     }
 
     /// Something other than a person typed here (`lc send`).
@@ -289,13 +272,6 @@ impl Render for PaneView {
                     })),
             );
         }
-        if let Some(crew) = &self.crew {
-            let text = if crew.lead { "\u{266a} orchestra".to_string() } else { format!("@{} \u{2192}", crew.handle) };
-            header = header.child(div().text_color(theme::accent()).child(text));
-        }
-        if let Some(role) = &self.role_label {
-            header = header.child(div().child(role.clone()));
-        }
         if let Some(agent) = self.agent.as_ref().filter(|a| a.as_str() != "claude") {
             header = header.child(
                 div().px(px(5.)).rounded(theme::RADIUS_SM).bg(theme::bg_raised()).text_size(theme::FS_XS).child(agent.clone()),
@@ -398,7 +374,6 @@ impl Render for PaneView {
             .overflow_hidden()
             .bg(theme::term_bg())
             .child(header)
-            .children(self.strip.clone())
             .child(body)
             .on_mouse_down(MouseButton::Left, cx.listener(|p, _, w, cx| {
                 if p.renaming.is_none() {

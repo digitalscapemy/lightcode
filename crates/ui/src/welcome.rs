@@ -248,7 +248,7 @@ fn perform(w: &mut Workspace, a: Action, window: &mut Window, cx: &mut Context<W
 
 /// A click handler for one action. From the overlay, the overlay closes first,
 /// directly rather than through DismissEvent: the event is delivered later and
-/// would close whatever overlay the action itself opened (fan-out, help).
+/// would close whatever overlay the action itself opened (help).
 fn on_action(
     ws: &WeakEntity<Workspace>,
     a: Action,
@@ -339,56 +339,6 @@ pub fn logo(id: &'static str, size: f32, animated: bool) -> AnyElement {
 }
 
 // ---------- the page ----------
-
-struct Feature {
-    title: &'static str,
-    text: &'static str,
-    action: ShortcutAction,
-    glyph: fn() -> Div,
-}
-
-fn dot(d: f32) -> Div {
-    div().flex_none().size(px(d)).rounded_full().bg(theme::accent_hover())
-}
-
-fn glyph_fan_out() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(3.))
-        .child(dot(4.))
-        .child(div().flex().flex_col().gap(px(2.)).child(dot(4.)).child(dot(4.)).child(dot(4.)))
-}
-
-fn glyph_orchestra() -> Div {
-    div().flex().items_center().gap(px(3.)).child(dot(7.)).child(div().flex().flex_col().gap(px(2.)).child(dot(3.)).child(dot(3.)).child(dot(3.)))
-}
-
-fn glyph_mission() -> Div {
-    let sq = || div().size(px(6.)).rounded(px(1.5)).bg(theme::accent_hover());
-    div().flex().flex_col().gap(px(2.)).child(div().flex().gap(px(2.)).child(sq()).child(sq())).child(div().flex().gap(px(2.)).child(sq()).child(sq()))
-}
-
-const FEATURES: [Feature; 3] = [
-    Feature {
-        title: "Fan-out",
-        text: "Give one task to several agents at once, each on its own branch. Keep the best answer.",
-        action: ShortcutAction::FanOut,
-        glyph: glyph_fan_out,
-    },
-    Feature {
-        title: "Orchestra",
-        text: "One lead pane directs the others and you watch every worker from one place.",
-        action: ShortcutAction::OrchPanel,
-        glyph: glyph_orchestra,
-    },
-    Feature {
-        title: "Mission Control",
-        text: "Every Claude session in the window at a glance. Send one message to many.",
-        action: ShortcutAction::MissionControl,
-        glyph: glyph_mission,
-    },
-];
 
 /// A small folder outline, the project rows' icon.
 fn folder_icon() -> Div {
@@ -524,47 +474,6 @@ fn page(c: &WelcomeCache, hooks: &WelcomeHooks, ws: &WeakEntity<Workspace>, from
         }
         root = root.child(div().flex().flex_col().gap(theme::SPACE_3).child(head).child(grid));
     }
-
-    // What it can do.
-    let mut cards = div().grid().grid_cols(3).gap(theme::SPACE_3);
-    for (i, f) in FEATURES.iter().enumerate() {
-        cards = cards.child(
-            div()
-                .id(("wl-card", i))
-                .flex()
-                .flex_col()
-                .gap(theme::SPACE_2)
-                .min_w_0()
-                .p(theme::SPACE_4)
-                .border_1()
-                .border_color(theme::border())
-                .rounded(theme::RADIUS_LG)
-                .bg(theme::bg_panel())
-                .hover(|s| s.border_color(theme::border_strong()).bg(theme::bg_raised()))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme::SPACE_2)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .size(px(30.))
-                                .rounded(theme::RADIUS_MD)
-                                .bg(theme::accent_soft())
-                                .child((f.glyph)()),
-                        )
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::fg()).child(f.title)),
-                )
-                .child(div().flex_1().text_size(theme::FS_SM).text_color(theme::fg_muted()).child(f.text))
-                .child(div().text_size(theme::FS_SM).text_color(theme::accent_hover()).child("Try it \u{2192}"))
-                .on_click(act(Action::Shortcut(f.action))),
-        );
-    }
-    root = root.child(div().flex().flex_col().gap(theme::SPACE_3).child(section_title("When one agent is not enough")).child(cards));
 
     // Keys.
     let hint = |label: &'static str, a: ShortcutAction| {

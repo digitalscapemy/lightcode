@@ -10,14 +10,11 @@
 //! the person at the keyboard; they protect that person from an agent typing
 //! somewhere its keys would do something nobody asked for.
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use core_lc::agents::{DEFAULT_AGENT, agent};
 use core_lc::types::{PaneStatus, StatusSource};
 use regex::Regex;
-
-use crate::types::{CrewSettings, PaneNodeCrew};
 
 /// The answer to "may this go ahead?": yes (perhaps with something to say
 /// about it), or no and why.
@@ -364,53 +361,6 @@ pub fn wait_state(target: LcWaitFor, v: &WaitView) -> WaitState {
     if reached { WaitState::Reached } else { WaitState::Pending }
 }
 
-/// A yes or a no to a permission prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Yes,
-    No,
-}
-
-/// The keystroke that answers a permission prompt, or why there is none.
-///
-/// The keys are the agent adapter's (core_lc::agents), looked up exactly: an
-/// agent whose menu nobody has read has none listed, and is refused rather than
-/// guessed at; a wrong guess picks a row nobody has read, and it could be
-/// "yes, and don't ask again". A pane that names no agent is a Claude pane:
-/// every status this app shows today comes from Claude's hooks.
-///
-/// The status is the one read at the moment of writing, not when a button was
-/// drawn: a prompt answered at the keyboard a second ago is gone, and a stale
-/// `1` would land in the agent's input box as a message.
-///
-/// `source`: where the status came from. An estimate (`Heuristic`) is never answered.
-pub fn approval_keystroke(
-    target: &str,
-    agent_id: Option<&str>,
-    status: Option<PaneStatus>,
-    source: Option<StatusSource>,
-    answer: Answer,
-) -> Result<&'static str, String> {
-    if source == Some(StatusSource::Heuristic) {
-        return Err(format!(
-            "{target}'s status is only estimated from its terminal; answer its prompts in the pane."
-        ));
-    }
-    if status != Some(PaneStatus::WaitingApproval) {
-        return Err(format!("{target} is not showing a permission prompt any more."));
-    }
-    let id = agent_id.unwrap_or(DEFAULT_AGENT);
-    let Some(keys) = agent(id).and_then(|a| a.approve.as_ref()) else {
-        return Err(format!(
-            "Light Code does not know how {id}'s permission prompt is answered; answer it in the pane."
-        ));
-    };
-    Ok(match answer {
-        Answer::Yes => keys.yes,
-        Answer::No => keys.no,
-    })
-}
-
 /// The keystroke that stops an agent mid-turn: its adapter's (Esc for Claude
 /// Code, which keeps its session), or ^C for an agent the table does not know,
 /// which is what stops a program in a terminal when nothing has said otherwise.
@@ -424,46 +374,6 @@ static DECOR: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PROMPT_ONLY: LazyLock<Regex> = LazyLock::new(|| re(r"^[>❯$#%]$"));
 static SHORTCUTS_HINT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^\?\s*for shortcuts"));
-static FRAME_LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^[\s\u{2500}-\u{257f}>❯]+"));
-static FRAME_TRAIL: LazyLock<Regex> = LazyLock::new(|| re(r"[\s\u{2500}-\u{257f}]+$"));
-static SPACE_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"\s{2,}"));
-
-/// The line a worker card shows: the last thing on screen that says something.
-///
-/// A TUI agent's last rows are furniture (the border of its input box, an empty
-/// `>` prompt, a hint about shortcuts) so the card reading the bottom row
-/// would show the same frame for every agent. This walks up from the bottom and
-/// takes the first line that is more than that, with the frame trimmed off its
-/// ends. None when the screen has nothing to say yet.
-///
-/// Lengths count chars, not UTF-16 units as the TypeScript did; the cut can no
-/// longer split a surrogate pair.
-pub fn last_meaningful_line<S: AsRef<str>>(lines: &[S]) -> Option<String> {
-    for raw in lines.iter().rev() {
-        let raw = raw.as_ref();
-        let stripped = DECOR.replace_all(raw, "");
-        let bare = stripped.trim();
-        if bare.is_empty() || PROMPT_ONLY.is_match(bare) {
-            continue;
-        }
-        if SHORTCUTS_HINT.is_match(bare) {
-            continue;
-        }
-        let text = FRAME_LEAD.replace(raw, "");
-        let text = FRAME_TRAIL.replace(&text, "");
-        let text = SPACE_RUN.replace_all(&text, " ");
-        if !text.is_empty() {
-            if text.chars().count() > 160 {
-                let mut cut: String = text.chars().take(159).collect();
-                cut.push('\u{2026}');
-                return Some(cut);
-            }
-            return Some(text.into_owned());
-        }
-    }
-    None
-}
-
 /// Colour, cursor and title sequences: nothing a reader of the text wants.
 static ANSI: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
@@ -518,123 +428,6 @@ pub fn clean_lines<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
         out.pop();
     }
     out
-}
-
-/// Most workers one crew may have. Past this a crew is a swarm nobody can watch.
-pub const MAX_CREW_WORKERS: usize = 12;
-/// Spawns one caller may make in SPAWN_WINDOW_MS.
-pub const SPAWN_BURST: usize = 3;
-pub const SPAWN_WINDOW_MS: u64 = 10_000;
-
-/// Whether `lc spawn` may open another worker.
-///
-/// Two limits, both against the same accident: an agent in a loop that spawns
-/// on every turn. A crew stops at MAX_CREW_WORKERS, and a caller may spawn
-/// SPAWN_BURST in any SPAWN_WINDOW_MS: enough to open a squad's worth at once,
-/// not enough to fill the screen before anybody can look up. `recent` is the
-/// caller's earlier spawns (ms); the ones outside the window are ignored.
-pub fn spawn_gate(recent: &[u64], now: u64, workers: usize) -> Gate {
-    if workers >= MAX_CREW_WORKERS {
-        return Gate::refuse(format!(
-            "This orchestra already has {workers} workers, which is the most one crew may have. \
-             Close one (lc close @handle) before opening another."
-        ));
-    }
-    let mut in_window: Vec<u64> =
-        recent.iter().copied().filter(|&t| now.saturating_sub(t) < SPAWN_WINDOW_MS).collect();
-    in_window.sort_unstable();
-    if in_window.len() >= SPAWN_BURST {
-        let left_ms = in_window[0] as i64 + SPAWN_WINDOW_MS as i64 - now as i64;
-        let wait = ((left_ms as f64) / 1000.0).ceil().max(1.0) as i64;
-        return Gate::refuse(format!(
-            "{} workers were opened in the last {}s. \
-             Try again in {wait}s, and check whether the ones you have are doing what you meant.",
-            in_window.len(),
-            SPAWN_WINDOW_MS / 1000
-        ));
-    }
-    Gate::ok()
-}
-
-/// Branch names `lc spawn --worktree` tries before asking for a --branch.
-pub const SPAWN_BRANCH_TRIES: u32 = 5;
-
-/// The branch `lc spawn --worktree` makes when no --branch is given: the
-/// handle, tagged with the crew so a second orchestra in the same repository
-/// does not collide with the first, and numbered after the first try because a
-/// closed worker leaves its branch behind and its handle free for the next one.
-pub fn spawn_branch(handle: &str, crew_id: &str, attempt: u32) -> String {
-    let base = format!("{handle}-{}", crew_id.strip_prefix("c_").unwrap_or(crew_id));
-    if attempt <= 1 { base } else { format!("{base}-{attempt}") }
-}
-
-/// Whether `lc approve` may answer a worker's permission prompt.
-///
-/// Off unless the person has said otherwise. A permission prompt is the agent
-/// asking a person; an agent answering it on that person's behalf is the very
-/// thing the prompt exists to prevent, so it is allowed only to a crew's own
-/// lead, only for its own workers, and only once the person has ticked "Let
-/// lead approve worker tools" for that crew.
-pub fn approve_gate(
-    from: Option<&str>,
-    from_crew: Option<&PaneNodeCrew>,
-    target: &str,
-    target_crew: Option<&PaneNodeCrew>,
-    settings: Option<&CrewSettings>,
-) -> Gate {
-    let Some(from) = from else {
-        return Gate::refuse(
-            "lc approve has to know which pane is asking; run it from a pane in the app.".into(),
-        );
-    };
-    if from == target {
-        return Gate::refuse(format!(
-            "{target} is your own pane; a permission prompt there is for a person to answer."
-        ));
-    }
-    let same_crew_lead = match (from_crew, target_crew) {
-        (Some(f), Some(t)) => f.lead && t.id == f.id,
-        _ => false,
-    };
-    if !same_crew_lead {
-        return Gate::refuse(format!(
-            "Only the lead of {target}'s orchestra may answer its permission prompts. Leave it for the person at the screen."
-        ));
-    }
-    if settings.and_then(|s| s.lead_may_approve) != Some(true) {
-        return Gate::refuse(
-            "The person has not let this orchestra's lead approve tools, so the prompt is theirs to answer. \
-             Tell them what is waiting (lc ls --crew shows who) rather than retrying."
-                .into(),
-        );
-    }
-    Gate::ok()
-}
-
-/// Whether an agent may act on a crew right now.
-///
-/// Pausing is the person at the screen taking the baton back: while either
-/// crew involved is paused, nothing an agent asks to *do* to it goes through
-/// (a send, an ask, a spawn, an approve, an interrupt, a close). Looking (ls,
-/// read, wait, result, events) is still allowed, so a lead can see that it is
-/// paused and wait rather than guess.
-pub fn pause_gate(
-    from_crew: Option<&PaneNodeCrew>,
-    target_crew: Option<&PaneNodeCrew>,
-    settings: &BTreeMap<String, CrewSettings>,
-) -> Gate {
-    let paused = [from_crew, target_crew]
-        .into_iter()
-        .flatten()
-        .any(|c| settings.get(&c.id).and_then(|s| s.paused) == Some(true));
-    if !paused {
-        return Gate::ok();
-    }
-    Gate::refuse(
-        "This orchestra is paused by the person at the screen, so nothing was done. \
-         `lc events` says when it is resumed."
-            .into(),
-    )
 }
 
 #[cfg(test)]
@@ -919,45 +712,6 @@ mod tests {
         assert!(!send_expects_reply(true, Some(S::Working), true));
     }
 
-    // ---- approval_keystroke ----
-
-    #[test]
-    fn approval_answers_a_claude_prompt_1_for_yes_esc_for_no() {
-        let asking = Some(S::WaitingApproval);
-        assert_eq!(approval_keystroke("p_1", None, asking, None, Answer::Yes), Ok("1"));
-        assert_eq!(approval_keystroke("p_1", None, asking, None, Answer::No), Ok("\x1b"));
-        assert_eq!(approval_keystroke("p_1", Some("claude"), asking, None, Answer::Yes), Ok("1"));
-    }
-
-    // Read at the moment of writing: a prompt answered by hand a second ago is
-    // gone, and a stale "1" would land in the input box as a message.
-    #[test]
-    fn approval_refuses_when_the_pane_is_not_asking() {
-        for status in [Some(S::Working), Some(S::WaitingInput), Some(S::Idle), None] {
-            assert!(approval_keystroke("p_1", None, status, None, Answer::Yes).is_err(), "{status:?}");
-        }
-    }
-
-    #[test]
-    fn approval_refuses_an_agent_whose_prompt_keys_nobody_has_checked_rather_than_guessing() {
-        let r = approval_keystroke("p_1", Some("codex"), Some(S::WaitingApproval), None, Answer::Yes);
-        assert!(r.unwrap_err().contains("codex"));
-    }
-
-    // A status guessed from the terminal going quiet is never grounds to type
-    // an answer, whichever agent it is and whatever it says.
-    #[test]
-    fn approval_refuses_on_an_estimated_status() {
-        let r = approval_keystroke(
-            "p_1",
-            Some("claude"),
-            Some(S::WaitingApproval),
-            Some(StatusSource::Heuristic),
-            Answer::Yes,
-        );
-        assert!(r.unwrap_err().contains("estimated"));
-    }
-
     // ---- interrupt_keystroke ----
 
     #[test]
@@ -966,51 +720,6 @@ mod tests {
         assert_eq!(interrupt_keystroke(Some("claude")), "\x1b");
         assert_eq!(interrupt_keystroke(Some("codex")), "\x03");
         assert_eq!(interrupt_keystroke(Some("nobody-knows")), "\x03");
-    }
-
-    // ---- last_meaningful_line ----
-
-    #[test]
-    fn last_line_skips_a_tuis_furniture_to_the_last_line_that_says_something() {
-        let screen = [
-            "⏺ Edited src/auth.ts, 3 additions",
-            "",
-            "✻ Reticulating… (12s · esc to interrupt)",
-            "╭──────────────────────────────╮",
-            "│ >                            │",
-            "╰──────────────────────────────╯",
-            "  ? for shortcuts",
-        ];
-        assert_eq!(
-            last_meaningful_line(&screen).as_deref(),
-            Some("✻ Reticulating… (12s · esc to interrupt)")
-        );
-    }
-
-    #[test]
-    fn last_line_trims_box_edges_and_collapses_runs_of_spaces() {
-        assert_eq!(last_meaningful_line(&["│ Running   tests │"]).as_deref(), Some("Running tests"));
-    }
-
-    #[test]
-    fn last_line_takes_a_plain_shell_line_as_it_is() {
-        assert_eq!(
-            last_meaningful_line(&["PS C:\\repo> npm test", "  12 passed"]).as_deref(),
-            Some("12 passed")
-        );
-    }
-
-    #[test]
-    fn last_line_is_none_for_a_screen_with_nothing_on_it_but_frames_and_prompts() {
-        assert_eq!(last_meaningful_line::<&str>(&[]), None);
-        assert_eq!(last_meaningful_line(&["", "╭───╮", "│ > │", "╰───╯", "$"]), None);
-    }
-
-    #[test]
-    fn last_line_cuts_a_very_long_line_short() {
-        let line = last_meaningful_line(&["x".repeat(400)]).unwrap();
-        assert_eq!(line.chars().count(), 160);
-        assert!(line.ends_with('\u{2026}'));
     }
 
     // ---- clean_lines ----
@@ -1077,134 +786,6 @@ mod tests {
     fn clean_is_empty_for_a_screen_with_nothing_on_it() {
         assert!(clean_lines::<&str>(&[]).is_empty());
         assert!(clean_lines(&["", "╭──╮", "│ > │", "╰──╯"]).is_empty());
-    }
-
-    // ---- spawn_gate ----
-
-    const NOW: u64 = 100_000;
-
-    #[test]
-    fn spawn_lets_a_spawn_through_while_there_is_room() {
-        assert_eq!(spawn_gate(&[], NOW, 0), Gate::ok());
-        assert_eq!(spawn_gate(&[NOW - 1000, NOW - 2000], NOW, 3), Gate::ok());
-    }
-
-    #[test]
-    fn spawn_refuses_the_burst_plus_oneth_spawn_inside_the_window_and_says_when_to_retry() {
-        let recent = [NOW - 9_000, NOW - 5_000, NOW - 1_000];
-        let g = spawn_gate(&recent, NOW, 3);
-        assert!(!g.allowed());
-        assert!(g.error().unwrap().contains("Try again in 1s"));
-        assert_eq!(recent.len(), SPAWN_BURST);
-    }
-
-    #[test]
-    fn spawn_forgets_spawns_older_than_the_window() {
-        let recent = [NOW - SPAWN_WINDOW_MS - 1, NOW - SPAWN_WINDOW_MS, NOW - 1_000];
-        assert!(spawn_gate(&recent, NOW, 3).allowed());
-    }
-
-    #[test]
-    fn spawn_stops_a_crew_at_max_workers() {
-        assert!(spawn_gate(&[], NOW, MAX_CREW_WORKERS - 1).allowed());
-        let g = spawn_gate(&[], NOW, MAX_CREW_WORKERS);
-        assert!(!g.allowed());
-        assert!(g.error().unwrap().contains(&MAX_CREW_WORKERS.to_string()));
-    }
-
-    // ---- spawn_branch ----
-
-    #[test]
-    fn branch_names_the_branch_for_the_handle_and_the_crew() {
-        assert_eq!(spawn_branch("worker", "c_ab12cd34", 1), "worker-ab12cd34");
-    }
-
-    #[test]
-    fn branch_numbers_later_tries_so_a_branch_a_closed_worker_left_behind_is_stepped_over() {
-        assert_eq!(spawn_branch("worker", "c_ab12cd34", 2), "worker-ab12cd34-2");
-        assert_ne!(spawn_branch("worker", "c_ab12cd34", 2), spawn_branch("worker", "c_ab12cd34", 1));
-    }
-
-    #[test]
-    fn branch_differs_between_two_crews_using_the_same_handle() {
-        assert_ne!(spawn_branch("dev", "c_one", 1), spawn_branch("dev", "c_two", 1));
-    }
-
-    // ---- approve_gate ----
-
-    fn crew(id: &str, handle: &str, lead: bool) -> PaneNodeCrew {
-        PaneNodeCrew { id: id.into(), handle: handle.into(), lead, strip_collapsed: false }
-    }
-
-    fn may_approve(on: Option<bool>) -> CrewSettings {
-        CrewSettings { lead_may_approve: on, ..Default::default() }
-    }
-
-    #[test]
-    fn approve_lets_a_crews_lead_approve_its_own_worker_once_the_person_allowed_it() {
-        let (lead, worker) = (crew("c_a", "lead", true), crew("c_a", "dev", false));
-        let s = may_approve(Some(true));
-        assert_eq!(
-            approve_gate(Some("p_lead"), Some(&lead), "p_dev", Some(&worker), Some(&s)),
-            Gate::ok()
-        );
-    }
-
-    // Off by default: the person never ticked the box.
-    #[test]
-    fn approve_refuses_without_the_setting() {
-        let (lead, worker) = (crew("c_a", "lead", true), crew("c_a", "dev", false));
-        let strict = CrewSettings { strict: Some(true), ..Default::default() };
-        let off = may_approve(Some(false));
-        for settings in [None, Some(&strict), Some(&off)] {
-            assert!(
-                !approve_gate(Some("p_lead"), Some(&lead), "p_dev", Some(&worker), settings).allowed()
-            );
-        }
-    }
-
-    #[test]
-    fn approve_refuses_anyone_but_the_lead() {
-        let worker = crew("c_a", "dev", false);
-        let s = may_approve(Some(true));
-        let qa = crew("c_a", "qa", false);
-        assert!(!approve_gate(Some("p_other"), Some(&qa), "p_dev", Some(&worker), Some(&s)).allowed());
-        assert!(!approve_gate(Some("p_lead"), None, "p_dev", Some(&worker), Some(&s)).allowed());
-        let other_lead = crew("c_b", "lead", true);
-        assert!(
-            !approve_gate(Some("p_lead"), Some(&other_lead), "p_dev", Some(&worker), Some(&s)).allowed()
-        );
-    }
-
-    #[test]
-    fn approve_refuses_a_worker_outside_the_crew_the_caller_itself_and_an_unknown_caller() {
-        let (lead, worker) = (crew("c_a", "lead", true), crew("c_a", "dev", false));
-        let s = may_approve(Some(true));
-        assert!(!approve_gate(Some("p_lead"), Some(&lead), "p_dev", None, Some(&s)).allowed());
-        assert!(!approve_gate(Some("p_lead"), Some(&lead), "p_lead", Some(&lead), Some(&s)).allowed());
-        assert!(!approve_gate(None, Some(&lead), "p_dev", Some(&worker), Some(&s)).allowed());
-    }
-
-    // ---- pause_gate ----
-
-    #[test]
-    fn pause_says_nothing_about_crews_that_are_not_paused_or_panes_in_none() {
-        let (a, b) = (crew("c_a", "lead", true), crew("c_b", "dev", false));
-        let empty = BTreeMap::new();
-        assert_eq!(pause_gate(Some(&a), Some(&b), &empty), Gate::ok());
-        assert_eq!(pause_gate(None, None, &empty), Gate::ok());
-    }
-
-    #[test]
-    fn pause_refuses_while_either_crew_is_paused() {
-        let (a, b) = (crew("c_a", "lead", true), crew("c_b", "dev", false));
-        let settings = BTreeMap::from([(
-            "c_a".to_string(),
-            CrewSettings { paused: Some(true), ..Default::default() },
-        )]);
-        assert!(!pause_gate(Some(&a), None, &settings).allowed());
-        assert!(!pause_gate(None, Some(&a), &settings).allowed());
-        assert!(pause_gate(Some(&b), Some(&b), &settings).allowed());
     }
 
     // ---- looks_like_prompt_answer, directly ----

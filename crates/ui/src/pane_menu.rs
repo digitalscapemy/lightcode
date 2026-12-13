@@ -1,6 +1,6 @@
 //! A pane's menu (the header's vertical-dots button): rename, splits, maximize,
-//! auto-continue, worktrees and the crew rows. Port of v1.0.3's pane.ts
-//! `toggleMenu` / `openMenu`, and app.ts's `crewMenu` (which rows apply).
+//! auto-continue and worktrees. Port of v1.0.3's pane.ts `toggleMenu` /
+//! `openMenu`.
 //!
 //! Entry point: [`open_pane_menu`], drawn at `position` (the click, in window
 //! coordinates). The integrator calls it on `PaneEvent::MenuRequested`; that
@@ -8,8 +8,8 @@
 //! top-right corner (v1.0.3 opened the menu there, 26px down, 4px in).
 //!
 //! What other modules own goes out as a [`PanelRequest`] (see
-//! `palette::set_panel_router`): auto-continue, "Remove This Worktree..." and
-//! the crew rows. "Open Worktree..." is done here: ask for a branch, create the
+//! `palette::set_panel_router`): auto-continue and "Remove This Worktree...".
+//! "Open Worktree..." is done here: ask for a branch, create the
 //! worktree off the UI thread, open it beside the pane.
 
 use std::path::PathBuf;
@@ -19,11 +19,10 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use model::keys::{self, ShortcutAction};
-use model::split_tree;
-use model::types::{Orientation, PaneNodeCrew};
+use model::types::Orientation;
 
 use crate::components::{self, ButtonKind, MenuItem, ModalParts};
-use crate::palette::{CrewAction, PanelRequest, PanelRouter, request_panel};
+use crate::palette::{PanelRequest, PanelRouter, request_panel};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::toast::Tone;
@@ -39,7 +38,6 @@ pub enum PaneMenuAction {
     AutoContinue,
     OpenWorktree,
     RemoveWorktree(PathBuf),
-    Crew(CrewAction),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,31 +67,6 @@ pub struct MenuState {
     pub maximized: bool,
     pub auto_continue: bool,
     pub git: Option<GitFacts>,
-    pub crew: Option<PaneNodeCrew>,
-    /// Some pane, in any tab, conducts an orchestra.
-    pub any_lead: bool,
-}
-
-/// The crew rows. Only what applies to this pane is offered.
-pub fn crew_rows(crew: Option<&PaneNodeCrew>, any_lead: bool) -> Vec<(&'static str, CrewAction)> {
-    match crew {
-        Some(c) if c.lead => vec![
-            ("Add Worker\u{2026}", CrewAction::AddWorker),
-            ("Agent \u{25b8}", CrewAction::Agent),
-            ("Stop Conducting", CrewAction::Unlink),
-        ],
-        Some(_) => vec![("Agent \u{25b8}", CrewAction::Agent), ("Unlink from Orchestra", CrewAction::Unlink)],
-        None => {
-            let mut rows = vec![("Conduct from Here", CrewAction::Conduct)];
-            // Offered only when there is an orchestra to join: a row that can
-            // only lead to "there is nothing to link to" is noise in a menu
-            // this short.
-            if any_lead {
-                rows.push(("Link to Orchestra\u{2026}", CrewAction::Link));
-            }
-            rows
-        }
-    }
 }
 
 pub fn entries(s: &MenuState) -> Vec<Entry> {
@@ -125,9 +98,6 @@ pub fn entries(s: &MenuState) -> Vec<Entry> {
         {
             out.push(entry("Remove This Worktree\u{2026}", M::RemoveWorktree(root.clone())));
         }
-    }
-    for (i, (label, action)) in crew_rows(s.crew.as_ref(), s.any_lead).into_iter().enumerate() {
-        out.push(Entry { separator: i == 0, ..entry(label, M::Crew(action)) });
     }
     out
 }
@@ -163,7 +133,6 @@ pub fn run_pane_menu_action(ws: &mut Workspace, pane_id: &str, action: PaneMenuA
         PaneMenuAction::RemoveWorktree(worktree) => {
             request_panel(ws, PanelRequest::RemoveWorktree { pane_id: pane_id.into(), worktree }, window, cx)
         }
-        PaneMenuAction::Crew(action) => request_panel(ws, PanelRequest::Crew { pane_id: pane_id.into(), action }, window, cx),
     }
 }
 
@@ -192,10 +161,8 @@ pub fn open_pane_menu(ws: &mut Workspace, pane_id: &str, position: Point<Pixels>
     let cwd = pane.read(cx).cwd.clone();
     let tab_of = ws.store.tab_of_pane(pane_id);
     let maximized = tab_of.is_some_and(|t| ws.maximized.get(&t.id).map(String::as_str) == Some(pane_id));
-    let crew = tab_of.and_then(|t| split_tree::pane_nodes(&t.layout).into_iter().find(|n| n.id == pane_id).and_then(|n| n.crew.clone()));
-    let any_lead = ws.store.state.tabs.iter().any(|t| split_tree::pane_nodes(&t.layout).iter().any(|n| n.crew.as_ref().is_some_and(|c| c.lead)));
     let auto_continue = cx.try_global::<PanelRouter>().and_then(|r| r.auto_continue_on.clone()).is_some_and(|q| q(pane_id, cx));
-    let state = MenuState { maximized, auto_continue, git: None, crew, any_lead };
+    let state = MenuState { maximized, auto_continue, git: None };
     let weak = cx.entity().downgrade();
     let pane_id = pane_id.to_string();
     let view = cx.new(|cx| {
@@ -383,10 +350,6 @@ impl Render for WorktreePrompt {
 mod tests {
     use super::*;
 
-    fn crew(lead: bool) -> PaneNodeCrew {
-        PaneNodeCrew { id: "c1".into(), handle: if lead { "lead".into() } else { "dev".into() }, lead, strip_collapsed: false }
-    }
-
     fn labels(s: &MenuState) -> Vec<String> {
         entries(s).into_iter().map(|e| e.label).collect()
     }
@@ -402,8 +365,7 @@ mod tests {
                 "Split Left",
                 "Split Up",
                 "Maximize Pane",
-                "Auto-continue: Off",
-                "Conduct from Here"
+                "Auto-continue: Off"
             ]
         );
     }
@@ -422,19 +384,11 @@ mod tests {
     }
 
     #[test]
-    fn crew_rows_depend_on_the_pane() {
-        assert_eq!(crew_rows(Some(&crew(true)), true).iter().map(|r| r.0).collect::<Vec<_>>(), ["Add Worker\u{2026}", "Agent \u{25b8}", "Stop Conducting"]);
-        assert_eq!(crew_rows(Some(&crew(false)), true).iter().map(|r| r.1).collect::<Vec<_>>(), [CrewAction::Agent, CrewAction::Unlink]);
-        assert_eq!(crew_rows(None, false).len(), 1);
-        assert_eq!(crew_rows(None, true)[1].1, CrewAction::Link);
-    }
-
-    #[test]
     fn separators_and_shortcuts() {
         let s = MenuState { maximized: true, auto_continue: true, ..Default::default() };
         let e = entries(&s);
         let seps: Vec<&str> = e.iter().filter(|e| e.separator).map(|e| e.label.as_str()).collect();
-        assert_eq!(seps, ["Split Right", "Restore Pane", "Conduct from Here"]);
+        assert_eq!(seps, ["Split Right", "Restore Pane"]);
         assert_eq!(e[1].shortcut, Some(ShortcutAction::SplitRight));
         assert_eq!(e[6].label, "Auto-continue: On");
     }

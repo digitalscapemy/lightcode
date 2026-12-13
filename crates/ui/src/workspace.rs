@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use core_lc::pty::{CrewEnv, PtyManager, RoleEnv, SpawnOptions, now_ms};
+use core_lc::pty::{PtyManager, SpawnOptions, now_ms};
 use core_lc::state_store::StateStore;
 use core_lc::types::PaneStatus;
 use futures::StreamExt;
@@ -83,7 +83,7 @@ pub struct Workspace {
     pub(crate) state_store: StateStore,
     pub(crate) data_dir: PathBuf,
     /// Called with every shortcut the workspace does not handle itself (the
-    /// app's panels: palette, fan-out, git tree...).
+    /// app's panels: palette, git tree...).
     pub on_unhandled: Option<ShortcutHook>,
     /// The overlay drawn over everything, if any.
     pub overlay: Option<gpui::AnyView>,
@@ -91,8 +91,6 @@ pub struct Workspace {
     /// The window's size, place and maximized state, saved with the layout.
     pub(crate) window_state: Option<model::types::WindowState>,
     pub(crate) babysitter_ticking: bool,
-    /// The worker strip under each orchestra lead's header.
-    pub(crate) strips: HashMap<String, Entity<crate::crew_strip::CrewStrip>>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) next_toast: u64,
     pub(crate) subs: HashMap<String, Subscription>,
@@ -135,12 +133,6 @@ impl Workspace {
                         if let Some(state) = w.store.take_due_save(now_ms()) {
                             w.save(&state);
                         }
-                        // Crew cards say how long since a worker last printed.
-                        for (id, at) in w.bridge.last_outputs() {
-                            if w.is_crew_member(&id) {
-                                w.store.last_output_at.insert(id, at);
-                            }
-                        }
                     })
                     .is_ok();
                 if !alive {
@@ -169,7 +161,6 @@ impl Workspace {
             overlay_sub: None,
             window_state: None,
             babysitter_ticking: false,
-            strips: HashMap::new(),
             toasts: Vec::new(),
             next_toast: 0,
             subs: HashMap::new(),
@@ -217,27 +208,10 @@ impl Workspace {
     fn restore(&mut self, p: PersistedState, window: &mut Window, cx: &mut Context<Self>) {
         self.store.restore_settings(&p);
         let mut tabs = p.tabs.clone();
-        // Pane ids are minted afresh on every launch; links between panes go
-        // by crew id and handle, which come back with the nodes.
+        // Pane ids are minted afresh on every launch.
         for tab in &mut tabs {
             for node in split_tree::pane_nodes_mut(&mut tab.layout) {
                 node.id = store::new_id("p");
-            }
-        }
-        // Squads from before crews existed become crews; anything a crew's
-        // last session left bent is straightened. Plain panes are untouched.
-        let mut nodes: Vec<PaneNode> = tabs.iter().flat_map(|t| split_tree::pane_nodes(&t.layout).into_iter().cloned()).collect();
-        model::crew::adopt_legacy_squads(&mut nodes);
-        model::crew::normalise_crews(&mut nodes);
-        let fixed: HashMap<String, PaneNode> = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
-        for tab in &mut tabs {
-            for node in split_tree::pane_nodes_mut(&mut tab.layout) {
-                if let Some(f) = fixed.get(&node.id) {
-                    *node = f.clone();
-                    if node.crew.is_some() {
-                        self.store.restored_quiet.insert(node.id.clone());
-                    }
-                }
             }
         }
         let shown = p
@@ -334,7 +308,6 @@ impl Workspace {
                 p.set_custom_name(Some(name.clone()), cx);
             }
             p.set_agent(node.agent.clone(), cx);
-            p.set_crew(node.crew.clone(), cx);
             p
         });
         let sub = cx.subscribe_in(&pane, window, |w, pane, e: &PaneEvent, window, cx| {
@@ -356,8 +329,6 @@ impl Workspace {
             cwd: (!cwd.is_empty()).then_some(cwd),
             cols: 100,
             rows: 30,
-            role: node.role.as_ref().map(|r| RoleEnv { id: r.id.clone(), prompt: String::new(), squad_dir: r.squad_dir.clone() }),
-            crew: node.crew.as_ref().map(|c| CrewEnv { id: c.id.clone(), handle: c.handle.clone(), lead: c.lead }),
             agent: node.agent.clone(),
         };
         match self.ptys.spawn(opts) {
@@ -386,12 +357,10 @@ impl Workspace {
                 if let Some(p) = self.panes.get(&id) {
                     p.update(cx, |p, cx| p.show_exit(code, cx));
                 }
-                self.crew_event(&id, model::crew::CrewEventKind::Exited, Default::default(), cx);
-                self.store.forget_crew_signals(&id);
             }
             UiMsg::Cwd(id, cwd) => {
                 // The shell drew its prompt: a command queued for this pane
-                // (fan-out, squad) can be typed now, as v1.0.3 did.
+                // (an agent opened in a worktree) can be typed now, as v1.0.3 did.
                 self.flush_pending_command(&id);
                 self.set_pane_cwd(&id, &cwd, cx);
                 crate::git_tree::refresh_git_panel(self, cx);
@@ -411,15 +380,6 @@ impl Workspace {
                 let update = u.clone();
                 let prev = self.store.note_status(u);
                 self.maybe_notify(prev, &update, window, cx);
-                if prev != Some(status) {
-                    let detail = (status == PaneStatus::WaitingApproval).then(|| tool.clone()).flatten();
-                    let extra = crate::orch_panel::EventExtra {
-                        state: Some(model::crew_events::status_word(status).to_string()),
-                        detail,
-                        ..Default::default()
-                    };
-                    self.crew_event(&id, model::crew::CrewEventKind::Status, extra, cx);
-                }
                 // The babysitter types into a pane on its own: only on the
                 // agent's word that a turn ended, never on a guess.
                 self.babysitter_status(&id, status, estimated, cx);
@@ -614,15 +574,12 @@ impl Workspace {
     pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.store.state.tabs.iter().position(|t| t.id == id) else { return };
         for pid in split_tree::pane_ids(&self.store.state.tabs[pos].layout) {
-            // While its node still says which crew it was in.
-            self.crew_event(&pid, model::crew::CrewEventKind::Closed, Default::default(), cx);
             self.babysitter_forget(&pid, cx);
         }
         let tab = self.store.state.tabs.remove(pos);
         for pid in split_tree::pane_ids(&tab.layout) {
             self.drop_pane(&pid);
         }
-        self.settle_crews(cx);
         self.deferred.retain(|t| t != id);
         self.last_focused.remove(id);
         self.maximized.remove(id);
@@ -641,8 +598,6 @@ impl Workspace {
     }
 
     pub(crate) fn drop_pane(&mut self, pid: &str) {
-        self.store.forget_crew_signals(pid);
-        self.strips.remove(pid);
         self.ptys.kill(pid);
         self.bridge.forget(pid);
         self.panes.remove(pid);
@@ -741,7 +696,6 @@ impl Workspace {
         let Some(pos) = self.store.state.tabs.iter().position(|t| t.id == tab_id) else { return };
         let layout = self.store.state.tabs[pos].layout.clone();
         let order = split_tree::pane_ids(&layout);
-        self.crew_event(pane_id, model::crew::CrewEventKind::Closed, Default::default(), cx);
         self.babysitter_forget(pane_id, cx);
         match split_tree::remove_pane(layout, pane_id) {
             None => {
@@ -755,7 +709,6 @@ impl Workspace {
             self.maximized.remove(&tab_id);
         }
         self.drop_pane(pane_id);
-        self.settle_crews(cx);
         // Focus the pane that took its place: the one before it, else after.
         let idx = order.iter().position(|p| p == pane_id).unwrap_or(0);
         let next = order.iter().take(idx).rev().chain(order.iter().skip(idx + 1)).find(|p| self.panes.contains_key(*p)).cloned();
@@ -1185,7 +1138,7 @@ impl Workspace {
             let mut g = div().flex().items_center().gap(px(2.)).ml(theme::SPACE_2);
             for &tool in group.iter() {
                 let on = tool.is_on(self);
-                let mut b = div()
+                let b = div()
                     .id(tool.id())
                     .group(tool.id())
                     .flex()
@@ -1206,10 +1159,7 @@ impl Workspace {
                         tool.id(),
                         if on { theme::accent_hover() } else { theme::fg() },
                     ));
-                if let Some(label) = tool.label() {
-                    b = b.child(label);
-                }
-                b = b.on_mouse_down(
+                let b = b.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |w, e: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
@@ -1361,7 +1311,6 @@ impl Render for Workspace {
                 });
             }
         }
-        self.sync_strips(cx);
         let tabbar = self.render_tabbar(window, cx);
         let content = match self.store.active_tab().cloned() {
             Some(tab) => match self.maximized.get(&tab.id).and_then(|p| self.panes.get(p)) {
@@ -1370,21 +1319,12 @@ impl Render for Workspace {
             },
             None => crate::welcome::welcome_empty_state(self, cx),
         };
-        // An orchestra's link lines, drawn over the tab's panes.
-        let links = crate::crew_strip::crew_links_overlay(self, None, cx);
-        let mut main = div().relative().flex_1().min_w_0().h_full().child(content);
-        if let Some(l) = links {
-            main = main.child(l);
-        }
+        let main = div().relative().flex_1().min_w_0().h_full().child(content);
         // The docked panels: real columns beside the panes, never covering them.
         let mut row = div().flex_1().min_h_0().flex().flex_row().child(main);
         if self.store.state.git_panel_open {
             let panel = crate::git_tree::git_panel_view(self, cx);
             row = row.child(div().flex_none().h_full().w(crate::git_tree::PANEL_W).border_l_1().border_color(theme::border()).child(panel));
-        }
-        if self.store.state.orch_panel_open {
-            let panel = crate::orch_panel::orch_panel_view(self, cx);
-            row = row.child(div().flex_none().h_full().w(px(crate::orch_panel::ORCH_PANEL_W)).border_l_1().border_color(theme::border()).child(panel));
         }
         let mut root = div()
             .id("workspace")
@@ -1416,36 +1356,6 @@ impl Render for Workspace {
 }
 
 impl Workspace {
-    /// Every orchestra lead has its worker strip; nothing else has one.
-    fn sync_strips(&mut self, cx: &mut Context<Self>) {
-        let leads: Vec<String> = self.panes.keys().filter(|id| self.is_crew_lead(id)).cloned().collect();
-        let gone: Vec<String> = self.strips.keys().filter(|id| !leads.contains(id)).cloned().collect();
-        for id in gone {
-            self.strips.remove(&id);
-            if let Some(p) = self.panes.get(&id) {
-                p.update(cx, |p, cx| {
-                    p.strip = None;
-                    cx.notify();
-                });
-            }
-        }
-        let me = cx.entity().downgrade();
-        for id in leads {
-            if self.strips.contains_key(&id) {
-                continue;
-            }
-            let strip = cx.new(|cx| crate::crew_strip::CrewStrip::new(id.clone(), me.clone(), cx));
-            if let Some(p) = self.panes.get(&id) {
-                let view: gpui::AnyView = strip.clone().into();
-                p.update(cx, |p, cx| {
-                    p.strip = Some(view);
-                    cx.notify();
-                });
-            }
-            self.strips.insert(id, strip);
-        }
-    }
-
     /// Show a view over the workspace (palette, dialog, panel). It closes by
     /// emitting gpui's DismissEvent; focus then returns to the pane.
     pub fn open_overlay<V>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>)
@@ -1519,11 +1429,20 @@ impl Workspace {
         self.store.pane_status.get(id).map(|s| s.status)
     }
 
-    pub fn is_crew_member(&self, pane_id: &str) -> bool {
-        self.store
-            .tab_of_pane(pane_id)
-            .and_then(|t| split_tree::pane_nodes(&t.layout).into_iter().find(|n| n.id == pane_id).map(|n| n.crew.is_some()))
-            .unwrap_or(false)
+    /// A pane's node, as saved in its tab's layout.
+    pub(crate) fn node_of(&self, pane_id: &str) -> Option<PaneNode> {
+        let tab = self.store.tab_of_pane(pane_id)?;
+        split_tree::pane_nodes(&tab.layout).into_iter().find(|n| n.id == pane_id).cloned()
+    }
+
+    /// Type a pane's queued command, once. Called when the pane's shell
+    /// reports its cwd: a prompt has been drawn, so the shell is ready to be
+    /// typed into, which is when a queued command can safely go in. See
+    /// `Store::pending_command`.
+    pub fn flush_pending_command(&mut self, pane_id: &str) {
+        if let Some(cmd) = self.store.take_pending_command(pane_id) {
+            self.ptys.write(pane_id, format!("{cmd}\r").as_bytes());
+        }
     }
 
     pub fn set_default_cwd(&mut self, cwd: String) {

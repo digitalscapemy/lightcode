@@ -65,20 +65,15 @@ pub fn group_by_count() -> Vec<(usize, Vec<&'static LayoutPreset>)> {
 }
 
 /// What the overflow question says. The panes past the preset's count are the
-/// ones that go; if an orchestra lead is among them its workers are left with
-/// nobody directing them, which is worth a sentence before rather than a
-/// surprise after.
-pub fn overflow_message(count: usize, overflow: usize, loses_lead: bool) -> (String, &'static str) {
+/// ones that go.
+pub fn overflow_message(count: usize, overflow: usize) -> (String, &'static str) {
     let one = overflow == 1;
-    let mut msg = format!(
+    let msg = format!(
         "This layout has {count} panes, so {overflow} open {} will be closed and {} shell{} ended.",
         if one { "pane" } else { "panes" },
         if one { "its" } else { "their" },
         if one { "" } else { "s" },
     );
-    if loses_lead {
-        msg.push_str(" One of them conducts an orchestra; its workers will be left without a lead.");
-    }
     (msg, if one { "Close pane" } else { "Close panes" })
 }
 
@@ -90,7 +85,7 @@ pub fn menu_left(anchor_x: f32, menu_w: f32, viewport_w: f32) -> f32 {
 }
 
 /// The new layout for a reshape: kept panes take the first slots in reading
-/// order and carry everything their node remembered (name, folder, role, crew,
+/// order and carry everything their node remembered (name, folder,
 /// agent); fresh slots get new ids and open in `fresh_cwd`. Returns the layout
 /// and the fresh ids.
 pub fn reshape(old: &LayoutNode, preset: &LayoutPreset, fresh_cwd: Option<&str>, mut new_id: impl FnMut() -> String) -> (LayoutNode, Vec<String>) {
@@ -109,7 +104,7 @@ pub fn reshape(old: &LayoutNode, preset: &LayoutPreset, fresh_cwd: Option<&str>,
         id
     });
     for node in split_tree::pane_nodes_mut(&mut layout) {
-        model::crew::carry_node_meta(prev.iter().find(|p| p.id == node.id), node);
+        split_tree::carry_node_meta(prev.iter().find(|p| p.id == node.id), node);
         if fresh.contains(&node.id) && node.cwd.is_none() {
             node.cwd = fresh_cwd.filter(|c| !c.is_empty()).map(str::to_string);
         }
@@ -138,8 +133,7 @@ impl Workspace {
             self.apply_layout_now(preset, window, cx);
             return;
         }
-        let loses_lead = split_tree::pane_nodes(&tab.layout).iter().skip(preset.count).any(|n| n.crew.as_ref().is_some_and(|c| c.lead));
-        let (message, confirm) = overflow_message(preset.count, overflow, loses_lead);
+        let (message, confirm) = overflow_message(preset.count, overflow);
         let tab_id = tab.id.clone();
         let weak = cx.entity().downgrade();
         let view = cx.new(|cx| LayoutConfirm { ws: weak, tab_id, preset_id: preset.id, message: message.into(), confirm, focus: cx.focus_handle() });
@@ -157,18 +151,13 @@ impl Workspace {
         let (layout, fresh) = reshape(&tab.layout, preset, Some(&src_cwd), || store::new_id("p"));
 
         for pid in &dropped {
-            // TODO(crew): v1.0.3 also sent the crew a 'closed' event here
-            // (crewEvent) and forgot the babysitter and coexist state; those
-            // live in modules not ported yet.
-            self.store.forget_crew_signals(pid);
+            // TODO: v1.0.3 also forgot the babysitter and coexist state here;
+            // those live in modules not ported yet.
             self.store.pane_usage.remove(pid);
             self.drop_pane(pid);
         }
         if let Some(t) = self.store.state.tabs.iter_mut().find(|t| t.id == tab.id) {
             t.layout = layout.clone();
-        }
-        if !dropped.is_empty() {
-            self.settle_crews(cx);
         }
         for node in split_tree::pane_nodes(&layout) {
             if fresh.contains(&node.id) {
@@ -514,14 +503,11 @@ mod tests {
     #[test]
     fn the_overflow_question() {
         assert_eq!(
-            overflow_message(2, 1, false),
+            overflow_message(2, 1),
             ("This layout has 2 panes, so 1 open pane will be closed and its shell ended.".to_string(), "Close pane")
         );
-        let (m, label) = overflow_message(1, 3, true);
-        assert_eq!(
-            m,
-            "This layout has 1 panes, so 3 open panes will be closed and their shells ended. One of them conducts an orchestra; its workers will be left without a lead."
-        );
+        let (m, label) = overflow_message(1, 3);
+        assert_eq!(m, "This layout has 1 panes, so 3 open panes will be closed and their shells ended.");
         assert_eq!(label, "Close panes");
     }
 

@@ -215,7 +215,7 @@ pub fn pending_work(dir: &Path) -> PendingWork {
 /// Outside, because inside is quietly destructive: a test runner from the root
 /// finds a nested checkout's tests too, and an agent told to work on the repo
 /// finds every file sixteen times over and can edit the wrong copy. One folder
-/// rather than loose siblings, so a fan-out of sixteen does not litter the
+/// rather than loose siblings, so sixteen worktrees do not litter the
 /// parent. A slash in a branch name cannot go into a folder name, so only the
 /// folder flattens it.
 pub fn worktree_dir_for(root: &Path, name: &str) -> PathBuf {
@@ -743,18 +743,6 @@ pub fn git_tree(cwd: &Path) -> Option<GitTree> {
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     Some(GitTree { root, base, remote, last_fetch, worktrees, branches: loose, merge_in_progress: merging })
-}
-
-/// The folder a squad shares, created and ready: beside the repository, so a
-/// report never shows up in anybody's `git status`, named for the task so two
-/// squads do not read each other's post. `reports/` exists from the start, so
-/// no role prompt has to tell an agent to create it.
-pub fn prepare_squad(cwd: &Path, task: &str) -> Option<PathBuf> {
-    let info = git_info(cwd);
-    let main = info.main_root.filter(|_| info.repo)?;
-    let dir = worktree_dir_for(&main, &format!("{task}-squad"));
-    std::fs::create_dir_all(dir.join("reports")).ok()?;
-    Some(dir)
 }
 
 #[cfg(test)]

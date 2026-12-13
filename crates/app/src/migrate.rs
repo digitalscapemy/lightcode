@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The files that carry the person's setup. Everything else in the old folder
 /// (hook spools, sockets, generated scripts) is per-run and rebuilt.
-const CARRIED: &[&str] = &["state.json", "shortcuts.json", "approved-roles.json", "lc/enabled.json"];
+const CARRIED: &[&str] = &["state.json", "shortcuts.json", "lc/enabled.json"];
 
 fn config_root() -> Option<PathBuf> {
     if cfg!(windows) {

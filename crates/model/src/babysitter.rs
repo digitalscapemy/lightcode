@@ -61,9 +61,9 @@ fn settled_turn(status: Option<&StatusUpdate>) -> bool {
 #[derive(Debug, Default)]
 pub struct Babysitter {
     sitters: HashMap<String, Sitter>,
-    /// Several things care when a sitter changes: Mission Control repaints its
-    /// nudge counts, and the shared-folder warning has to be recomputed because
-    /// arming a pane changes the answer without any directory having changed.
+    /// Something cares when a sitter changes: the shared-folder warning has to
+    /// be recomputed because arming a pane changes the answer without any
+    /// directory having changed.
     /// The TS kept a list of listeners; here it is a flag the UI takes.
     changed: bool,
 }
