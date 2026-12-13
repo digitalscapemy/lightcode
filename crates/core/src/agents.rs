@@ -12,11 +12,36 @@
 //! menus. A plain shell is listed too, so a picker can open a worker that runs
 //! nothing at all.
 
+use crate::ps_quote::{ps_native_arg_safe, ps_single_quote};
+
+/// A prompt as ONE argument for the pane's shell, typed at its prompt.
+///
+/// This is the only quoting a launch line gets, so no caller can hand in a
+/// weaker one. A prompt is free text (often written by another agent through
+/// `lc`) and every step here closes a way it could become something else:
+///
+///  - A newline would submit the command line early, splitting the prompt.
+///  - PowerShell: `ps_single_quote` also escapes the curly quotes it treats as
+///    ', and `ps_native_arg_safe` stops 5.1 from splitting the prompt into
+///    extra arguments when it hands it to the agent binary.
+///  - POSIX: the quoted run is ended and a ' spliced in.
+///  - A prompt that starts with `-` stays one argument but would still be read
+///    as a flag by the agent's own parser (`--dangerously-skip-permissions`);
+///    a leading space makes it plain text, which no agent reads as anything.
+pub fn quote_prompt(prompt: &str, windows: bool) -> String {
+    let mut flat = prompt.split(['\r', '\n']).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    flat = flat.trim().to_string();
+    if flat.starts_with('-') {
+        flat.insert(0, ' ');
+    }
+    if windows { ps_single_quote(&ps_native_arg_safe(&flat)) } else { format!("'{}'", flat.replace('\'', "'\\''")) }
+}
+
 pub struct LaunchOptions<'a> {
     /// Start in a mode that proposes rather than edits.
     pub plan: bool,
-    /// One prompt as one shell argument, for the pane's shell.
-    pub quote: &'a dyn Fn(&str) -> String,
+    /// The pane runs PowerShell: quote for it (see quote_prompt).
+    pub windows: bool,
     /// The squad role's full prompt, for an agent that takes it as its first
     /// message. Ignored by one whose wrapper applies it (Claude).
     pub role_prompt: Option<&'a str>,
@@ -90,7 +115,7 @@ pub static CLAUDE: AgentAdapter = AgentAdapter {
         let mode = if o.plan { "--permission-mode plan " } else { "" };
         match prompt {
             None => format!("claude {mode}").trim_end().to_string(),
-            Some(p) => format!("claude {mode}{}", (o.quote)(p)),
+            Some(p) => format!("claude {mode}{}", quote_prompt(p, o.windows)),
         }
     },
     status: StatusVia::Hooks,
@@ -111,7 +136,7 @@ pub static CODEX: AgentAdapter = AgentAdapter {
         let mode = if o.plan { "-s read-only -a on-request" } else { "-a on-request" };
         match first_message(prompt, o.role_prompt) {
             None => format!("codex {mode}"),
-            Some(first) => format!("codex {mode} {}", (o.quote)(&first)),
+            Some(first) => format!("codex {mode} {}", quote_prompt(&first, o.windows)),
         }
     },
     status: StatusVia::Heuristic,
@@ -132,7 +157,7 @@ pub static GEMINI: AgentAdapter = AgentAdapter {
         let mode = if o.plan { " --approval-mode plan" } else { "" };
         match first_message(prompt, o.role_prompt) {
             None => format!("gemini{mode}"),
-            Some(first) => format!("gemini{mode} -i {}", (o.quote)(&first)),
+            Some(first) => format!("gemini{mode} -i {}", quote_prompt(&first, o.windows)),
         }
     },
     status: StatusVia::Heuristic,
@@ -183,14 +208,10 @@ pub fn agent_ids() -> impl Iterator<Item = &'static str> {
 mod tests {
     use super::*;
 
-    fn posix(p: &str) -> String {
-        format!("'{}'", p.replace('\'', "'\\''"))
-    }
-    fn windows(p: &str) -> String {
-        format!("'{}'", p.replace('\'', "''"))
-    }
-    fn opts<'a>(plan: bool, quote: &'a dyn Fn(&str) -> String, role: Option<&'a str>) -> LaunchOptions<'a> {
-        LaunchOptions { plan, quote, role_prompt: role }
+    const POSIX: bool = false;
+    const WINDOWS: bool = true;
+    fn opts(plan: bool, windows: bool, role: Option<&str>) -> LaunchOptions<'_> {
+        LaunchOptions { plan, windows, role_prompt: role }
     }
     fn run(a: &AgentAdapter, p: Option<&str>, o: LaunchOptions) -> String {
         (a.launch)(p, &o)
@@ -198,16 +219,16 @@ mod tests {
 
     #[test]
     fn claude_launches_with_the_prompt_as_one_argument() {
-        assert_eq!(run(&CLAUDE, Some("do it"), opts(false, &posix, None)), "claude 'do it'");
-        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, &posix, None)), "claude 'don'\\''t'");
-        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, &windows, None)), "claude 'don''t'");
+        assert_eq!(run(&CLAUDE, Some("do it"), opts(false, POSIX, None)), "claude 'do it'");
+        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, POSIX, None)), "claude 'don'\\''t'");
+        assert_eq!(run(&CLAUDE, Some("don't"), opts(false, WINDOWS, None)), "claude 'don''t '");
     }
 
     #[test]
     fn claude_plan_mode_and_empty_start() {
-        assert_eq!(run(&CLAUDE, Some("do it"), opts(true, &posix, None)), "claude --permission-mode plan 'do it'");
-        assert_eq!(run(&CLAUDE, None, opts(false, &posix, None)), "claude");
-        assert_eq!(run(&CLAUDE, None, opts(true, &posix, None)), "claude --permission-mode plan");
+        assert_eq!(run(&CLAUDE, Some("do it"), opts(true, POSIX, None)), "claude --permission-mode plan 'do it'");
+        assert_eq!(run(&CLAUDE, None, opts(false, POSIX, None)), "claude");
+        assert_eq!(run(&CLAUDE, None, opts(true, POSIX, None)), "claude --permission-mode plan");
     }
 
     #[test]
@@ -220,22 +241,22 @@ mod tests {
 
     #[test]
     fn codex_asks_before_acting_and_is_read_only_in_plan_mode() {
-        assert_eq!(run(&CODEX, Some("do it"), opts(false, &posix, None)), "codex -a on-request 'do it'");
-        assert_eq!(run(&CODEX, Some("do it"), opts(true, &posix, None)), "codex -s read-only -a on-request 'do it'");
-        assert_eq!(run(&CODEX, None, opts(false, &posix, None)), "codex -a on-request");
-        assert_eq!(run(&CODEX, Some("don't"), opts(false, &windows, None)), "codex -a on-request 'don''t'");
-        assert_eq!(run(&CODEX, Some("don't"), opts(false, &posix, None)), "codex -a on-request 'don'\\''t'");
+        assert_eq!(run(&CODEX, Some("do it"), opts(false, POSIX, None)), "codex -a on-request 'do it'");
+        assert_eq!(run(&CODEX, Some("do it"), opts(true, POSIX, None)), "codex -s read-only -a on-request 'do it'");
+        assert_eq!(run(&CODEX, None, opts(false, POSIX, None)), "codex -a on-request");
+        assert_eq!(run(&CODEX, Some("don't"), opts(false, WINDOWS, None)), "codex -a on-request 'don''t '");
+        assert_eq!(run(&CODEX, Some("don't"), opts(false, POSIX, None)), "codex -a on-request 'don'\\''t'");
     }
 
     #[test]
     fn codex_takes_the_role_in_front_of_its_first_message() {
         assert_eq!(
-            run(&CODEX, Some("fix it"), opts(false, &posix, Some("You review."))),
-            "codex -a on-request 'You review.\n\nYour task: fix it'"
+            run(&CODEX, Some("fix it"), opts(false, POSIX, Some("You review."))),
+            "codex -a on-request 'You review. Your task: fix it'"
         );
         assert_eq!(
-            run(&CODEX, None, opts(false, &posix, Some("You review."))),
-            "codex -a on-request 'You review.\n\nWait for your first task.'"
+            run(&CODEX, None, opts(false, POSIX, Some("You review."))),
+            "codex -a on-request 'You review. Wait for your first task.'"
         );
         assert_eq!(CODEX.status, StatusVia::Heuristic);
         assert_eq!(CODEX.interrupt, "\x03");
@@ -244,26 +265,26 @@ mod tests {
 
     #[test]
     fn gemini_opens_its_interactive_session_on_the_prompt() {
-        assert_eq!(run(&GEMINI, Some("do it"), opts(false, &posix, None)), "gemini -i 'do it'");
-        assert_eq!(run(&GEMINI, Some("do it"), opts(true, &windows, None)), "gemini --approval-mode plan -i 'do it'");
-        assert_eq!(run(&GEMINI, None, opts(false, &posix, None)), "gemini");
+        assert_eq!(run(&GEMINI, Some("do it"), opts(false, POSIX, None)), "gemini -i 'do it'");
+        assert_eq!(run(&GEMINI, Some("do it"), opts(true, WINDOWS, None)), "gemini --approval-mode plan -i 'do it'");
+        assert_eq!(run(&GEMINI, None, opts(false, POSIX, None)), "gemini");
         assert!(GEMINI.untested);
         assert!(GEMINI.approve.is_none());
     }
 
     #[test]
     fn shell_launches_nothing_and_reports_nothing() {
-        assert_eq!(run(&SHELL, Some("npm test"), opts(false, &posix, None)), "");
-        assert_eq!(run(&SHELL, None, opts(true, &posix, Some("x"))), "");
+        assert_eq!(run(&SHELL, Some("npm test"), opts(false, POSIX, None)), "");
+        assert_eq!(run(&SHELL, None, opts(true, POSIX, Some("x"))), "");
         assert_eq!(SHELL.status, StatusVia::None);
         assert_eq!(SHELL.bin, "");
     }
 
     #[test]
     fn the_role_goes_first_only_for_an_agent_that_takes_it_as_a_first_message() {
-        assert_eq!(run(&CLAUDE, Some("task"), opts(false, &posix, Some("Role."))), "claude 'task'");
+        assert_eq!(run(&CLAUDE, Some("task"), opts(false, POSIX, Some("Role."))), "claude 'task'");
         for a in AGENTS {
-            let line = run(a, Some("task"), opts(false, &posix, Some("Role.")));
+            let line = run(a, Some("task"), opts(false, POSIX, Some("Role.")));
             if a.role_prompt_via == RolePromptVia::FirstMessage && !line.is_empty() {
                 assert!(line.contains("Role."), "{}", a.id);
             } else {
@@ -272,6 +293,18 @@ mod tests {
         }
         assert_eq!(first_message(Some("task"), None).as_deref(), Some("task"));
         assert_eq!(first_message(None, None), None);
+    }
+
+    #[test]
+    fn quoting_cannot_be_weakened_or_escaped() {
+        // Newlines flattened, PowerShell 5.1 splitting stopped, flags defused.
+        assert_eq!(quote_prompt("one\r\ntwo", POSIX), "'one two'");
+        assert_eq!(quote_prompt("--dangerously-skip-permissions", POSIX), "' --dangerously-skip-permissions'");
+        assert_eq!(quote_prompt("  -p evil", WINDOWS), "' -p evil'");
+        let w = run(&CODEX, Some("a b\" --x \"c d"), opts(false, WINDOWS, None));
+        assert!(!w.contains('"'), "{w}");
+        let role = run(&GEMINI, Some("task"), opts(false, WINDOWS, Some("Role \"x\"\nline2")));
+        assert!(!role.contains('"') && !role.contains('\n'), "{role}");
     }
 
     #[test]
