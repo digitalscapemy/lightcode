@@ -2644,6 +2644,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "widestring",
  "windows-sys 0.61.2",
