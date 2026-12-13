@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 pub struct Output {
     pub success: bool,
     pub stdout: String,
+    pub stderr: String,
 }
 
 /// A command with no console window on Windows (the app has none to share).
@@ -29,11 +30,19 @@ pub fn hidden(program: impl AsRef<OsStr>) -> Command {
 /// Run `cmd` to completion or kill it at `timeout`. None when it could not be
 /// started or ran out of time: every caller treats that as "no answer".
 pub fn run(mut cmd: Command, timeout: Duration) -> Option<Output> {
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
     let reader = thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    // Both pipes drained at once: a program filling one while we wait on the
+    // other would block for ever.
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
         buf
     });
     let deadline = Instant::now() + timeout;
@@ -49,7 +58,12 @@ pub fn run(mut cmd: Command, timeout: Duration) -> Option<Output> {
         }
     };
     let bytes = reader.join().unwrap_or_default();
-    Some(Output { success: status.success(), stdout: String::from_utf8_lossy(&bytes).into_owned() })
+    let err = err_reader.join().unwrap_or_default();
+    Some(Output {
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&err).into_owned(),
+    })
 }
 
 /// The first non-empty line of some output, at most 80 chars.
