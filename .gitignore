@@ -9,3 +9,4 @@ build/release-notes.md
 
 # Rust
 /target
+dist-native/

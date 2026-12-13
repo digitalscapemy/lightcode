@@ -14,3 +14,28 @@ lightcode-model = { path = "../model" }
 lightcode-ui = { path = "../ui" }
 gpui.workspace = true
 gpui_platform = "0.3.0"
+
+# Installers: `cargo packager --release -p lightcode-app` (cargo install cargo-packager).
+# The identifier is v1.0.3's appId on purpose: NSIS decides "same app, replace
+# it" by it, so the native build installs over the Electron one.
+[package.metadata.packager]
+product-name = "Light Code"
+identifier = "com.mikhail.lightclaude"
+publisher = "Digital Scape MY"
+category = "DeveloperTool"
+copyright = "Digital Scape MY"
+license-file = "../../LICENSE"
+icons = ["../../build/icon.png"]
+before-packaging-command = "cargo build --release -p lightcode-app -p lc"
+out-dir = "../../dist-native"
+binaries = [
+  { path = "lightcode", main = true },
+  { path = "lc" },
+]
+formats = ["nsis", "dmg", "app", "deb"]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+
+[package.metadata.packager.macos]
+minimum-system-version = "12.0"

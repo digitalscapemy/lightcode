@@ -1,6 +1,7 @@
 //! Light Code, native: one window of tabs and split terminals, with the
 //! agent features on top. Wires core (ptys, hooks, usage) to the views.
 
+mod lc_install;
 mod migrate;
 
 use std::sync::Arc;
@@ -39,7 +40,7 @@ fn main() {
         data_dir: data_dir.clone(),
         hook_settings: hooks_ok.then(|| hooks.settings.clone()),
         hook_spool: hooks_ok.then(|| hooks.spool.clone()),
-        lc_bin_dir: None,
+        lc_bin_dir: lc_install::install(&data_dir),
     };
     let ptys = PtyManager::new(shell, bridge.clone(), usage.clone());
     let hook_usage = usage.clone();

@@ -1,0 +1,69 @@
+# The native (Rust) build on feat/rust: tests and clippy on Windows, macOS
+# (Apple Silicon and Intel) and Linux, plus installers as artifacts on demand.
+# The Electron release flow (build.yml) is untouched.
+name: Rust
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Build installers too
+        type: boolean
+        default: false
+  push:
+    branches: [feat/rust]
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: mac-arm64, os: macos-latest }
+          - { name: mac-x64, os: macos-15-intel }
+          - { name: linux, os: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # gpui's Linux backends need these headers to build.
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev libasound2-dev pkg-config
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --tests -- -D warnings
+
+  package:
+    name: Package (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' && inputs.package
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, formats: nsis }
+          - { name: mac-arm64, os: macos-latest, formats: dmg }
+          - { name: mac-x64, os: macos-15-intel, formats: dmg }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-packager --locked
+      - run: cargo packager --release -p lightcode-app --formats ${{ matrix.formats }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lightcode-native-${{ matrix.name }}
+          path: dist-native/*
