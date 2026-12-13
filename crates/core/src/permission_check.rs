@@ -82,8 +82,115 @@ pub fn can_rewrite(file: &Path) -> Probe {
     }
 }
 
+/// One row of the permissions view.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PermissionCheck {
+    pub id: String,
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+    /// The guide that walks the person through fixing it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guide: Option<&'static str>,
+}
+
+/// Every check, each trying the real thing gently. `policy` is the effective
+/// PowerShell execution policy (Windows), `git` the first line of
+/// `git --version`; both are asked by the caller, off the UI thread.
+pub fn check_permissions(
+    places: &crate::shortcuts::ShortcutPlaces,
+    project_root: Option<&str>,
+    policy: Option<&str>,
+    git: Option<&str>,
+) -> Vec<PermissionCheck> {
+    use crate::shortcuts::{Style, policy_blocks_profile, profile_targets};
+    let windows = places.style == Style::PowerShell;
+    let mut out = Vec::new();
+    if windows {
+        let blocked = policy.is_some_and(policy_blocks_profile);
+        let shown = match policy {
+            None => "Could not read the execution policy".to_string(),
+            Some(p) if blocked && p.eq_ignore_ascii_case("undefined") => "Execution policy: Restricted".into(),
+            Some(p) => format!("Execution policy: {p}"),
+        };
+        out.push(PermissionCheck {
+            id: "execution-policy".into(),
+            label: "PowerShell loads $PROFILE".into(),
+            ok: !blocked,
+            detail: shown,
+            guide: blocked.then_some("execution-policy"),
+        });
+    }
+    let cfa = |p: &Probe| (windows && p.blocked_by_os()).then_some("controlled-folder-access");
+    let detail = |ok: bool, path: &Path, p: &Probe| {
+        if ok { path.display().to_string() } else { format!("{} ({})", path.display(), p.reason.as_deref().unwrap_or("?")) }
+    };
+    for file in profile_targets(places.style, &places.docs, &places.home) {
+        let r = can_rewrite(&file);
+        let label = if windows {
+            "Write $PROFILE".to_string()
+        } else {
+            format!("Write ~/{}", file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+        };
+        out.push(PermissionCheck { id: format!("profile:{}", file.display()), label, ok: r.ok, detail: detail(r.ok, &file, &r), guide: cfa(&r) });
+    }
+    let d = can_write_in(&places.data_dir);
+    out.push(PermissionCheck {
+        id: "app-data".into(),
+        label: "Save settings and shortcuts".into(),
+        ok: d.ok,
+        detail: detail(d.ok, &places.data_dir, &d),
+        guide: None,
+    });
+    if let Some(root) = project_root.filter(|r| !r.is_empty()) {
+        let r = can_write_in(Path::new(root));
+        out.push(PermissionCheck {
+            id: "project-root".into(),
+            label: "Create projects in the main folder".into(),
+            ok: r.ok,
+            detail: detail(r.ok, Path::new(root), &r),
+            guide: cfa(&r),
+        });
+    }
+    out.push(PermissionCheck {
+        id: "git".into(),
+        label: "Git (for worktrees and Fan-out)".into(),
+        ok: git.is_some(),
+        detail: git.unwrap_or("git was not found on PATH").into(),
+        guide: git.is_none().then_some("git-missing"),
+    });
+    out
+}
+
+/// First line of `git --version`, or None when git cannot be run.
+pub fn git_version() -> Option<String> {
+    let mut cmd = crate::proc::hidden("git");
+    cmd.arg("--version");
+    crate::proc::run(cmd, std::time::Duration::from_secs(5)).filter(|o| o.success).and_then(|o| crate::proc::first_line(&o.stdout))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_full_list_names_each_check_and_the_guide_for_a_failure() {
+        use crate::shortcuts::{ShortcutPlaces, Style};
+        let d = tempfile::tempdir().unwrap();
+        let places = ShortcutPlaces { data_dir: d.path().join("data"), docs: d.path().join("docs"), home: d.path().join("home"), style: Style::PowerShell };
+        let checks = check_permissions(&places, Some(&d.path().to_string_lossy()), Some("Undefined"), None);
+        let ids: Vec<&str> = checks.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids[0], "execution-policy");
+        assert!(ids.iter().filter(|i| i.starts_with("profile:")).count() == 2);
+        assert!(ids.contains(&"app-data") && ids.contains(&"project-root"));
+        assert_eq!(checks[0].detail, "Execution policy: Restricted");
+        assert_eq!(checks[0].guide, Some("execution-policy"));
+        let git = checks.last().unwrap();
+        assert_eq!((git.ok, git.guide), (false, Some("git-missing")));
+        let fine = check_permissions(&places, None, Some("RemoteSigned"), Some("git version 2.56"));
+        assert!(fine[0].ok && fine.last().unwrap().ok);
+        assert!(!fine.iter().any(|c| c.id == "project-root"));
+        assert!(super::git_version().is_some_and(|v| v.starts_with("git version")));
+    }
+
     use super::*;
 
     fn names(dir: &Path) -> Vec<String> {
