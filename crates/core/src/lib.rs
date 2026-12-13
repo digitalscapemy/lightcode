@@ -15,6 +15,7 @@ pub mod lc;
 pub mod lc_cli;
 pub mod lc_server;
 pub mod permission_check;
+pub mod plan_limits;
 pub mod proc;
 pub mod ps_quote;
 pub mod pty;
