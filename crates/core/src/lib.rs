@@ -13,6 +13,7 @@ pub mod permission_check;
 pub mod proc;
 pub mod ps_quote;
 pub mod quiet_status;
+pub mod shell;
 pub mod tool_check;
 pub mod tools;
 pub mod types;
