@@ -145,14 +145,15 @@ mod tests {
 
     // ---- layout_id_for ----
 
-    // The TypeScript test also checks each id against LAYOUT_PRESETS and its
-    // pane count; that half belongs with the layouts module once it is ported.
-    // Here: every count has a grid, and the grid's number matches the count.
+    // Every count has a grid preset, and the preset holds that many panes.
     #[test]
     fn has_a_grid_for_every_count() {
         for count in AGENT_COUNTS {
             let id = layout_id_for(count).unwrap_or_else(|| panic!("no grid for {count}"));
             assert!(id.starts_with(&format!("{count}-")), "{id} for {count}");
+            let preset = crate::layouts::preset(id).unwrap_or_else(|| panic!("{id} is not a preset"));
+            assert_eq!(preset.count, count);
+            assert_eq!(crate::layouts::pane_count(&preset.spec), count);
         }
         assert_eq!(layout_id_for(5), None);
     }

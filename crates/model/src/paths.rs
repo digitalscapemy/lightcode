@@ -46,8 +46,22 @@ pub fn shell_arg(p: &str, windows: bool) -> Option<String> {
         if p.contains('"') {
             return None;
         }
-        if p.contains(['$', '`']) {
-            return Some(format!("'{}'", p.replace('\'', "''")));
+        // PowerShell also reads the curly quotes as quotes: \u{2018}-\u{201B}
+        // close a single-quoted string, \u{201C}-\u{201E} a double-quoted one.
+        // A path with any of them goes in single quotes with every
+        // single-quote-like character doubled, so none can end the string.
+        const PS_SINGLE: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+        const PS_DOUBLE: [char; 3] = ['\u{201C}', '\u{201D}', '\u{201E}'];
+        if p.contains(['$', '`']) || p.contains(PS_SINGLE) || p.contains(PS_DOUBLE) {
+            let mut out = String::from("'");
+            for c in p.chars() {
+                if PS_SINGLE.contains(&c) {
+                    out.push(c);
+                }
+                out.push(c);
+            }
+            out.push('\'');
+            return Some(out);
         }
         return Some(format!("\"{p}\""));
     }
@@ -76,6 +90,12 @@ mod tests {
         assert_eq!(shell_arg(r"C:\x\$(calc).txt", true).as_deref(), Some(r"'C:\x\$(calc).txt'"));
         assert_eq!(shell_arg(r"C:\it's\a`b", true).as_deref(), Some(r"'C:\it''s\a`b'"));
         assert_eq!(shell_arg(r"C:\My Notes", true).as_deref(), Some(r#""C:\My Notes""#));
+    }
+
+    #[test]
+    fn curly_quotes_cannot_close_a_powershell_string() {
+        assert_eq!(shell_arg("C:\\a\u{2019}b", true).as_deref(), Some("'C:\\a\u{2019}\u{2019}b'"));
+        assert_eq!(shell_arg("C:\\a\u{201C}$(x)\u{201D}", true).as_deref(), Some("'C:\\a\u{201C}$(x)\u{201D}'"));
     }
 
     #[test]

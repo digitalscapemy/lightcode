@@ -9,7 +9,7 @@ use crate::types::{LayoutNode, Orientation, SplitNode};
 /// `P` is one pane; `Row` splits left-to-right; `Col` stacks top-to-bottom.
 /// The same spec drives both the real LayoutNode and the menu thumbnail, so a
 /// preview can never drift from what picking it actually builds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutSpec {
     P,
     Row(Vec<LayoutSpec>),

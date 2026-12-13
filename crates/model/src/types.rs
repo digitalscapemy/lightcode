@@ -6,6 +6,14 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+fn whole_number<S: serde::Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+    match v {
+        Some(x) if x.fract() == 0.0 && x.abs() < 1e15 => s.serialize_i64(*x as i64),
+        Some(x) => s.serialize_f64(*x),
+        None => s.serialize_none(),
+    }
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -34,8 +42,12 @@ pub type AgentKind = String;
 #[serde(rename_all = "camelCase")]
 pub struct PaneNodeCrew {
     /// Stable across restarts. Every member of one crew carries the same id.
+    /// Defaulted so a damaged entry loads and normalise_crews can repair or
+    /// drop it, instead of the whole state file failing to load.
+    #[serde(default)]
     pub id: String,
     /// How the crew addresses this pane: `lc send @developer ...`. Unique per crew.
+    #[serde(default)]
     pub handle: String,
     /// The pane conducting. One per crew; normalise_crews settles any dispute.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -168,7 +180,8 @@ pub struct PersistedState {
     #[serde(default)]
     pub tabs: Vec<TabState>,
     /// Terminal font size in px, shared by every pane. Absent on pre-0.3 state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Written as an integer when whole (`14`, not `14.0`), as Electron did.
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "whole_number")]
     pub font_size: Option<f64>,
     /// Git tree panel docked open. Absent on pre-0.5 state, which means closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,5 +231,14 @@ mod tests {
         assert_eq!(s, again);
         assert!(back.contains(r#""lead":true"#));
         assert!(!back.contains("stripCollapsed"));
+        assert!(back.contains(r#""fontSize":13,"#) || back.contains(r#""fontSize":13}"#), "{back}");
+    }
+
+    #[test]
+    fn a_crew_missing_its_handle_still_loads() {
+        let json = r#"{"version":1,"activeTabId":null,"tabs":[{"id":"t","name":"A","projectPath":"","layout":{"type":"pane","id":"p","crew":{"id":"c"}}}]}"#;
+        let s: PersistedState = serde_json::from_str(json).unwrap();
+        let LayoutNode::Pane(p) = &s.tabs[0].layout else { panic!() };
+        assert_eq!(p.crew.as_ref().unwrap().handle, "");
     }
 }

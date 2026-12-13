@@ -12,17 +12,7 @@ use core_lc::agents::{DEFAULT_AGENT, LaunchOptions, RolePromptVia, agent, agent_
 use core_lc::roles::{Role, role_prompt};
 use std::collections::HashMap;
 
-/// A layout shape: a pane, or a row or column of shapes.
-///
-/// TODO(unify): a local copy of layouts.ts's LayoutSpec, ported in parallel in
-/// crate::layouts. Once that lands, delete this and use crate::layouts::LayoutSpec.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LayoutSpec {
-    /// `'p'` in the TS.
-    Pane,
-    Row(Vec<LayoutSpec>),
-    Col(Vec<LayoutSpec>),
-}
+pub use crate::layouts::LayoutSpec;
 
 /// What a squad was asked to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,7 +59,7 @@ pub fn roles_for<S: AsRef<str>>(all: &[Role], role_ids: &[S]) -> Vec<Role> {
 /// Workers stack in one column up to four, then split into two, which is where
 /// a single column stops being readable at ordinary window heights.
 pub fn squad_layout_spec(worker_count: usize) -> LayoutSpec {
-    use LayoutSpec::{Col, Pane, Row};
+    use LayoutSpec::{Col, P as Pane, Row};
     if worker_count == 0 {
         return Pane;
     }
@@ -203,13 +193,7 @@ mod tests {
     use crate::crew::normalise_crews;
     use core_lc::roles::builtin_roles;
 
-    /// layouts.ts's paneCount, for the local LayoutSpec (see TODO(unify)).
-    fn pane_count(spec: &LayoutSpec) -> usize {
-        match spec {
-            LayoutSpec::Pane => 1,
-            LayoutSpec::Row(parts) | LayoutSpec::Col(parts) => parts.iter().map(pane_count).sum(),
-        }
-    }
+    use crate::layouts::pane_count;
 
     fn all_ids() -> Vec<String> {
         builtin_roles().into_iter().map(|r| r.id).collect()
@@ -255,13 +239,13 @@ mod tests {
 
     #[test]
     fn layout_is_a_single_pane_when_there_is_nobody_to_direct() {
-        assert_eq!(squad_layout_spec(0), LayoutSpec::Pane);
+        assert_eq!(squad_layout_spec(0), LayoutSpec::P);
     }
 
     #[test]
     fn layout_keeps_the_orchestrator_as_the_first_slot_which_build_layout_fills_first() {
         let LayoutSpec::Row(parts) = squad_layout_spec(4) else { panic!("not a row") };
-        assert_eq!(parts[0], LayoutSpec::Pane);
+        assert_eq!(parts[0], LayoutSpec::P);
     }
 
     #[test]
