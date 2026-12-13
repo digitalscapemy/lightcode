@@ -28,7 +28,9 @@ use std::time::Duration;
 use interprocess::local_socket::{GenericFilePath, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*};
 use serde_json::{Map, Value, json};
 
-use crate::instance::{atomic_write, is_pid_alive};
+use crate::instance::atomic_write;
+#[cfg(unix)]
+use crate::instance::is_pid_alive;
 use crate::lc::{LC_OFF_MESSAGE, LC_PIPE_PREFIX, LC_SOCKET_PREFIX, LC_SOCKET_SUFFIX, LcErrorKind, fail, parse_request, resolve_caller, timeout_for};
 
 /// One request is one line; anything larger is not a request we made.
