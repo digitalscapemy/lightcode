@@ -13,6 +13,7 @@ pub mod instance;
 pub mod permission_check;
 pub mod proc;
 pub mod ps_quote;
+pub mod pty;
 pub mod quiet_status;
 pub mod shell;
 pub mod shortcut_paths;

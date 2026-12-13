@@ -2533,6 +2533,7 @@ name = "lightcode-core"
 version = "1.0.3"
 dependencies = [
  "libc",
+ "portable-pty",
  "regex",
  "serde",
  "serde_json",
