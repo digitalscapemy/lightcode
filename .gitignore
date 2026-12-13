@@ -6,3 +6,6 @@ build/release-notes.md
 *.log
 .DS_Store
 .remember/
+
+# Rust
+/target
