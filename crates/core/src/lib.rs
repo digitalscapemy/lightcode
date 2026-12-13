@@ -4,6 +4,7 @@
 //! the reasoning of its TypeScript original, because most of it records a real
 //! bug that a simpler version had.
 
+pub mod account_providers;
 pub mod agent_bins;
 pub mod agent_result;
 pub mod agents;
@@ -14,6 +15,8 @@ pub mod proc;
 pub mod ps_quote;
 pub mod quiet_status;
 pub mod shell;
+pub mod shortcut_paths;
+pub mod shortcuts;
 pub mod tool_check;
 pub mod tools;
 pub mod types;
