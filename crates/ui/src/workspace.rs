@@ -133,6 +133,12 @@ impl Workspace {
                         if let Some(state) = w.store.take_due_save(now_ms()) {
                             w.save(&state);
                         }
+                        // Crew cards say how long since a worker last printed.
+                        for (id, at) in w.bridge.last_outputs() {
+                            if w.is_crew_member(&id) {
+                                w.store.last_output_at.insert(id, at);
+                            }
+                        }
                     })
                     .is_ok();
                 if !alive {
@@ -1412,6 +1418,13 @@ impl Workspace {
 
     pub fn pane_status(&self, id: &str) -> Option<PaneStatus> {
         self.store.pane_status.get(id).map(|s| s.status)
+    }
+
+    pub fn is_crew_member(&self, pane_id: &str) -> bool {
+        self.store
+            .tab_of_pane(pane_id)
+            .and_then(|t| split_tree::pane_nodes(&t.layout).into_iter().find(|n| n.id == pane_id).map(|n| n.crew.is_some()))
+            .unwrap_or(false)
     }
 
     pub fn set_default_cwd(&mut self, cwd: String) {

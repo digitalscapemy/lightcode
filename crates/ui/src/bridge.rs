@@ -26,13 +26,15 @@ pub enum UiMsg {
 pub struct Bridge {
     sessions: Mutex<HashMap<String, Arc<TermSession>>>,
     seen: Mutex<HashSet<String>>,
+    /// When each pane last printed anything (ms), for the crew cards' clocks.
+    last_output: Mutex<HashMap<String, u64>>,
     tx: mpsc::UnboundedSender<UiMsg>,
 }
 
 impl Bridge {
     pub fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<UiMsg>) {
         let (tx, rx) = mpsc::unbounded();
-        (Arc::new(Bridge { sessions: Mutex::default(), seen: Mutex::default(), tx }), rx)
+        (Arc::new(Bridge { sessions: Mutex::default(), seen: Mutex::default(), last_output: Mutex::default(), tx }), rx)
     }
 
     pub fn register(&self, pane_id: &str, session: Arc<TermSession>) {
@@ -48,10 +50,18 @@ impl Bridge {
         if let Ok(mut s) = self.seen.lock() {
             s.remove(pane_id);
         }
+        if let Ok(mut m) = self.last_output.lock() {
+            m.remove(pane_id);
+        }
     }
 
     pub fn session(&self, pane_id: &str) -> Option<Arc<TermSession>> {
         self.sessions.lock().ok()?.get(pane_id).cloned()
+    }
+
+    /// Every pane's last output time, taken as a copy.
+    pub fn last_outputs(&self) -> HashMap<String, u64> {
+        self.last_output.lock().map(|m| m.clone()).unwrap_or_default()
     }
 
     /// For events the UI raises itself (a status from the lc handler, a test).
@@ -65,6 +75,9 @@ impl PtyEvents for Bridge {
         let session = self.session(pane_id);
         if let Some(s) = session {
             s.feed(bytes);
+        }
+        if let Ok(mut m) = self.last_output.lock() {
+            m.insert(pane_id.to_string(), core_lc::pty::now_ms());
         }
         let first = self.seen.lock().map(|mut s| s.insert(pane_id.to_string())).unwrap_or(false);
         if first {
