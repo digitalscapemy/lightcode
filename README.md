@@ -154,24 +154,25 @@ Every shortcut uses `Mod+Shift` or `Mod+Alt`, so the keys your shell and agent n
 
 ## Build from source
 
-You need Node.js 22.12 or newer and Git.
+You need [Rust](https://rustup.rs) (stable) and Git. On Windows, the MSVC build tools
+(Visual Studio Build Tools, "Desktop development with C++").
 
 ```sh
 git clone https://github.com/digitalscapemy/lightcode.git
 cd lightcode
-npm install
-npm run dev
+cargo run -p lightcode-app
 ```
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Run the app with hot reload |
-| `npm run typecheck` | TypeScript check |
-| `npm test` | Unit tests (Vitest) |
-| `npm run dist` | Build an installer for the platform you are on |
+| `cargo run -p lightcode-app` | Run the app |
+| `cargo test --workspace` | Unit tests |
+| `cargo clippy --workspace --tests` | Lints |
+| `cargo packager --release -p lightcode-app` | Build an installer for the platform you are on |
 
-Built with [Electron](https://electronjs.org), [electron-vite](https://electron-vite.org),
-[xterm.js](https://xtermjs.org) and [node-pty](https://github.com/microsoft/node-pty).
+Native, with no web view: [gpui](https://www.gpui.rs) draws the window,
+[alacritty_terminal](https://github.com/alacritty/alacritty) parses the terminals and
+[portable-pty](https://github.com/wezterm/wezterm) runs the shells.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, the house rules and the release
 process.
 

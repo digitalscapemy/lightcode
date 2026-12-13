@@ -8,6 +8,6 @@
 
 ## Checklist
 
-- [ ] `npm run typecheck` and `npm test` pass
+- [ ] `cargo test --workspace` and `cargo clippy --workspace --tests` pass
 - [ ] Follows the house rules in CONTRIBUTING.md (warn never block, no terminal keys taken, flat UI, no em dashes in user-facing text)
-- [ ] User-visible change noted in `src/shared/changelog.ts`
+- [ ] User-visible change noted in `crates/model/src/changelog.rs`
