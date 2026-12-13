@@ -26,3 +26,4 @@ pub mod shortcuts;
 pub mod tool_check;
 pub mod tools;
 pub mod types;
+pub mod usage;
