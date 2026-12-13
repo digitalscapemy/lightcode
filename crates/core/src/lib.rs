@@ -5,6 +5,7 @@
 //! bug that a simpler version had.
 
 pub mod account_providers;
+pub mod agent_hooks;
 pub mod agent_bins;
 pub mod agent_result;
 pub mod agents;
