@@ -2643,7 +2643,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lc"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "lightcode-core",
  "serde_json",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "lightcode-app"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -2712,7 +2712,7 @@ dependencies = [
 
 [[package]]
 name = "lightcode-core"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "lightcode-model"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "lightcode-core",
  "regex",
@@ -2741,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "lightcode-term"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "alacritty_terminal",
  "futures",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "lightcode-ui"
-version = "1.0.3"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "futures",
