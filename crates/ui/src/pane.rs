@@ -234,10 +234,11 @@ impl PaneView {
         cx.notify();
     }
 
-    pub fn header_button(id: &'static str, label: &'static str, tip: &'static str) -> gpui::Stateful<gpui::Div> {
+    pub fn header_button(id: &'static str, icon: &'static str, tip: &'static str) -> gpui::Stateful<gpui::Div> {
         let _ = tip;
         div()
             .id(id)
+            .group(id)
             .flex()
             .items_center()
             .justify_center()
@@ -246,7 +247,7 @@ impl PaneView {
             .rounded(theme::RADIUS_SM)
             .text_color(theme::fg_muted())
             .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
-            .child(label)
+            .child(crate::icons::icon_in(icon, 14., theme::fg_muted(), id, theme::fg()))
     }
 
 }
@@ -340,7 +341,7 @@ impl Render for PaneView {
         }
         header = header
             .child(
-                Self::header_button("pane-menu", "\u{22ee}", "Pane menu")
+                Self::header_button("pane-menu", "more", "Pane menu")
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|_, e: &gpui::MouseDownEvent, _, cx| {
@@ -350,7 +351,7 @@ impl Render for PaneView {
                     ),
             )
             .child(
-                Self::header_button("pane-close", "\u{00d7}", "Close pane")
+                Self::header_button("pane-close", "close", "Close pane")
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::CloseRequested))),
             );

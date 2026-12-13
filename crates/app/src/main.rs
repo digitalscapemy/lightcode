@@ -92,7 +92,7 @@ fn main() {
     let _watcher = hooks_ok.then(|| HookWatcher::start(hooks.spool.clone(), move |ev| hook_usage.apply_hook(&ev)));
 
     let usage_keep = usage.clone();
-    application().run(move |cx: &mut App| {
+    application().with_assets(ui::icons::Assets).run(move |cx: &mut App| {
         ui::text_input::bind_keys(cx);
         let usage_t = usage.clone();
         ui::lc_handlers::set_lc_transcripts(cx, Arc::new(move |p: &str| usage_t.transcript_for(p)));

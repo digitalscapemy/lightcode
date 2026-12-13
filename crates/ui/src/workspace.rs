@@ -1051,9 +1051,8 @@ impl Workspace {
                     .w(px(18.))
                     .h(px(18.))
                     .rounded(theme::RADIUS_SM)
-                    .text_size(px(14.))
-                    .hover(|s| s.bg(theme::bg_active()))
-                    .child("\u{00d7}")
+                    .hover(|s| s.bg(theme::border()))
+                    .child(crate::icons::icon_c("close", 12., if is_active { theme::fg() } else { theme::fg_muted() }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation();
@@ -1079,16 +1078,19 @@ impl Workspace {
         }
         let add = div()
             .id("add-tab")
+            .group("add-tab")
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(36.))
-            .h_full()
+            .self_center()
+            .w(px(26.))
+            .h(px(26.))
+            .ml(px(6.))
+            .rounded(theme::RADIUS_MD)
             .text_color(theme::fg_muted())
-            .text_size(px(16.))
             .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
-            .child("+")
+            .child(crate::icons::icon_in("plus", 16., theme::fg_muted(), "add-tab", theme::fg()))
             .on_click(cx.listener(|w, _, window, cx| w.new_tab(None, window, cx)));
 
         let mod_label = keys::mod_label(keys::IS_MAC);
@@ -1109,6 +1111,7 @@ impl Workspace {
             .bg(theme::bg())
             .text_color(theme::fg_subtle())
             .text_size(theme::FS_SM)
+            .child(crate::icons::icon_c("search", 14., theme::fg_subtle()))
             .child(div().flex_1().child("Search or run a command"))
             .child(
                 div()
@@ -1124,8 +1127,10 @@ impl Workspace {
             }));
 
         let win_btn = |id: &'static str, glyph: &'static str, area: WindowControlArea, close: bool| {
+            let glyph = crate::icons::icon_in(glyph, 10., theme::fg_muted(), id, if close { theme::on_accent() } else { theme::fg() });
             div()
                 .id(id)
+                .group(id)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1140,12 +1145,12 @@ impl Workspace {
         let controls = div()
             .flex()
             .h_full()
-            .child(win_btn("win-min", "\u{2014}", WindowControlArea::Min, false).on_click(|_, w, _| w.minimize_window()))
+            .child(win_btn("win-min", "win-min", WindowControlArea::Min, false).on_click(|_, w, _| w.minimize_window()))
             .child(
-                win_btn("win-max", if maximized { "\u{2750}" } else { "\u{25a1}" }, WindowControlArea::Max, false)
+                win_btn("win-max", if maximized { "win-restore" } else { "win-max" }, WindowControlArea::Max, false)
                     .on_click(|_, w, _| w.zoom_window()),
             )
-            .child(win_btn("win-close", "\u{2715}", WindowControlArea::Close, true).on_click(|_, w, _| w.remove_window()));
+            .child(win_btn("win-close", "win-close", WindowControlArea::Close, true).on_click(|_, w, _| w.remove_window()));
 
         div()
             .id("tabbar")
@@ -1174,15 +1179,15 @@ impl Workspace {
     /// The tab bar's buttons, in v1.0.3's groups, then the version.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         use crate::wiring::Tool;
-        let mut bar = div().flex().items_center().gap(px(2.)).ml(theme::SPACE_2);
-        for (g, group) in Tool::GROUPS.iter().enumerate() {
-            if g > 0 {
-                bar = bar.child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(theme::border_strong()));
-            }
+        // v1.0.3's .tb-group: buttons 2px apart, groups 8px apart, no rules.
+        let mut bar = div().flex().items_center();
+        for group in Tool::GROUPS.iter() {
+            let mut g = div().flex().items_center().gap(px(2.)).ml(theme::SPACE_2);
             for &tool in group.iter() {
                 let on = tool.is_on(self);
                 let mut b = div()
                     .id(tool.id())
+                    .group(tool.id())
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1191,10 +1196,16 @@ impl Workspace {
                     .px(px(6.))
                     .justify_center()
                     .rounded(theme::RADIUS_MD)
-                    .text_color(if on { theme::fg() } else { theme::fg_muted() })
-                    .when(on, |d| d.bg(theme::bg_active()))
-                    .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
-                    .child(div().text_size(px(14.)).child(tool.icon()));
+                    .text_color(if on { theme::accent_hover() } else { theme::fg_muted() })
+                    .when(on, |d| d.bg(theme::accent_soft()))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg())))
+                    .child(crate::icons::icon_in(
+                        crate::icons::tool_icon(tool.id()),
+                        16.,
+                        if on { theme::accent_hover() } else { theme::fg_muted() },
+                        tool.id(),
+                        if on { theme::accent_hover() } else { theme::fg() },
+                    ));
                 if let Some(label) = tool.label() {
                     b = b.child(label);
                 }
@@ -1206,19 +1217,20 @@ impl Workspace {
                         tool.run(w, Some(at), window, cx);
                     }),
                 );
-                bar = bar.child(b);
+                g = g.child(b);
             }
+            bar = bar.child(g);
         }
         bar.child(
             div()
                 .id("version-btn")
-                .ml(px(6.))
+                .ml(theme::SPACE_2)
                 .px(px(6.))
                 .h(theme::BUTTON_H)
                 .flex()
                 .items_center()
                 .rounded(theme::RADIUS_MD)
-                .text_size(theme::FS_XS)
+                .text_size(theme::FS_SM)
                 .text_color(theme::fg_subtle())
                 .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
                 .child(format!("v{}", env!("CARGO_PKG_VERSION")))
