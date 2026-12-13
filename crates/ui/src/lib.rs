@@ -9,6 +9,7 @@ pub mod fan_out_ui;
 pub mod git_tree;
 pub mod guide;
 pub mod layout_picker;
+pub mod lc_handlers;
 pub mod mission_control;
 pub mod notify;
 pub mod orch_panel;
