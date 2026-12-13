@@ -1060,6 +1060,13 @@ impl Workspace {
                         w.close_tab_with_worktrees(&close_id, window, cx)
                     })),
             );
+            // Drag a tab onto another to put it there.
+            let drag_name: SharedString = tab.name.clone().into();
+            let drop_id = id.clone();
+            el = el
+                .on_drag(DraggedTab { id: id.clone(), name: drag_name }, |t, _, _, cx| cx.new(|_| t.clone()))
+                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(theme::bg_active()))
+                .on_drop(cx.listener(move |w, t: &DraggedTab, _, cx| w.move_tab(&t.id, &drop_id, cx)));
             let click_id = id.clone();
             el = el.on_click(cx.listener(move |w, e: &gpui::ClickEvent, window, cx| {
                 if e.click_count() >= 2 {
@@ -1217,6 +1224,45 @@ impl Workspace {
                 .child(format!("v{}", env!("CARGO_PKG_VERSION")))
                 .on_click(cx.listener(|w, _, window, cx| crate::about::open_about(w, window, cx))),
         )
+    }
+}
+
+/// A tab being dragged, and what the pointer carries while it is.
+#[derive(Clone)]
+pub struct DraggedTab {
+    pub id: String,
+    pub name: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .bg(theme::bg_raised())
+            .border_1()
+            .border_color(theme::border_strong())
+            .rounded(theme::RADIUS_MD)
+            .text_size(theme::FS_SM)
+            .text_color(theme::fg())
+            .child(self.name.clone())
+    }
+}
+
+impl Workspace {
+    /// Put the dragged tab where the target tab is.
+    pub fn move_tab(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let tabs = &mut self.store.state.tabs;
+        let (Some(a), Some(b)) = (tabs.iter().position(|t| t.id == from), tabs.iter().position(|t| t.id == to)) else { return };
+        if a == b {
+            return;
+        }
+        let t = tabs.remove(a);
+        tabs.insert(b, t);
+        self.persist();
+        cx.notify();
     }
 }
 
