@@ -2533,6 +2533,9 @@ name = "lightcode-core"
 version = "1.0.3"
 dependencies = [
  "libc",
+ "regex",
+ "serde",
+ "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
 ]
