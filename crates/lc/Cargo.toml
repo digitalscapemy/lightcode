@@ -1,0 +1,17 @@
+[package]
+name = "lc"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Drive Light Code panes from a terminal"
+
+[[bin]]
+name = "lc"
+path = "src/main.rs"
+
+[dependencies]
+lightcode-core = { path = "../core" }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
