@@ -4,7 +4,9 @@
 //! the reasoning of its TypeScript original, because most of it records a real
 //! bug that a simpler version had.
 
+pub mod agent_bins;
 pub mod agent_result;
+pub mod agents;
 pub mod inherited_env;
 pub mod instance;
 pub mod ps_quote;
