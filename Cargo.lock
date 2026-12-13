@@ -2661,6 +2661,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lightcode-term"
+version = "1.0.3"
+dependencies = [
+ "alacritty_terminal",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "lightcode-core",
+ "lightcode-model",
+]
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
