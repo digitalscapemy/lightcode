@@ -1,0 +1,14 @@
+[package]
+name = "lightcode-model"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "model"
+
+[dependencies]
+lightcode-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
