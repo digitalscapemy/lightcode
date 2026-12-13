@@ -3,6 +3,7 @@
 
 mod lc_install;
 mod migrate;
+mod update;
 
 use std::sync::Arc;
 
@@ -15,6 +16,41 @@ use gpui::{App, Bounds, Point, TitlebarOptions, WindowBounds, WindowOptions, px,
 use gpui_platform::application;
 use ui::bridge::Bridge;
 use ui::workspace::Workspace;
+
+/// Look for a newer release once the app is idle, then every few hours, and
+/// say so with a toast whose button opens this machine's installer.
+fn schedule_update_check(ws: gpui::WeakEntity<Workspace>, window: &mut gpui::Window, cx: &mut App) {
+    // A dev build has nothing to update from.
+    if cfg!(debug_assertions) {
+        return;
+    }
+    window
+        .spawn(cx, async move |cx| {
+            let mut wait = update::FIRST_CHECK;
+            let mut announced: Option<String> = None;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = update::EVERY;
+                let Some(rel) = cx.background_executor().spawn(async { update::fetch_latest() }).await else { continue };
+                if !update::is_newer(&rel.tag_name, env!("CARGO_PKG_VERSION")) || announced.as_deref() == Some(rel.tag_name.as_str()) {
+                    continue;
+                }
+                announced = Some(rel.tag_name.clone());
+                let url = update::installer_for(&rel)
+                    .map(|a| a.browser_download_url.clone())
+                    .or(rel.html_url.clone())
+                    .unwrap_or_else(|| update::RELEASES_PAGE.to_string());
+                let notes = update::notes(&rel);
+                let detail = (!notes.is_empty()).then(|| notes.iter().take(4).map(|n| format!("\u{2022} {n}")).collect::<Vec<_>>().join("\n"));
+                let title = format!("Update available: {}", rel.tag_name);
+                let open: ui::toast::ToastAction = std::rc::Rc::new(move |_, cx: &mut App| cx.open_url(&url));
+                if ws.update(cx, |w, cx| w.toast_with(ui::toast::Tone::Info, title, detail, Some(("Download".into(), open)), cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+}
 
 fn main() {
     let data_dir = migrate::data_dir();
@@ -64,6 +100,7 @@ fn main() {
         cx.open_window(options, move |window, cx| {
             let rx = ui_rx.lock().unwrap().take().expect("one window");
             let ws = cx.new(|cx| Workspace::new(ptys.clone(), bridge.clone(), rx, &data_dir, window, cx));
+            schedule_update_check(ws.downgrade(), window, cx);
             let wsq = ws.clone();
             window.on_window_should_close(cx, move |_, cx| {
                 wsq.update(cx, |w, _| w.flush());

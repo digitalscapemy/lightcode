@@ -14,6 +14,8 @@ lightcode-model = { path = "../model" }
 lightcode-ui = { path = "../ui" }
 gpui.workspace = true
 gpui_platform = "0.3.0"
+serde = { version = "1", features = ["derive"] }
+ureq = { version = "3", features = ["json"] }
 
 # Installers: `cargo packager --release -p lightcode-app` (cargo install cargo-packager).
 # The identifier is v1.0.3's appId on purpose: NSIS decides "same app, replace
