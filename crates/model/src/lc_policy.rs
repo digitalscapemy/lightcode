@@ -221,7 +221,15 @@ pub fn send_keystrokes(text: &str, enter: bool, bracketed: bool) -> Vec<Keystrok
     // all. Removing only the exact markers was not enough: `\x1b[20\x1b[200~0~`
     // collapses into a fresh `\x1b[200~` once the inner marker goes, and the
     // text after a forged end marker would be typed as keys, not pasted.
-    let stripped: String = text.chars().filter(|c| matches!(c, '\t' | '\r' | '\n') || !c.is_control()).collect();
+    let mut stripped = text.to_string();
+    loop {
+        let next = stripped.replace(PASTE_START, "").replace(PASTE_END, "");
+        if next == stripped {
+            break;
+        }
+        stripped = next;
+    }
+    let stripped: String = stripped.chars().filter(|c| matches!(c, '\t' | '\r' | '\n') || !c.is_control()).collect();
     let body = CRLF_OR_LF.replace_all(&stripped, "\r");
     let mut writes = vec![Keystroke { data: format!("{PASTE_START}{body}{PASTE_END}"), delay_ms: 0 }];
     if enter {
