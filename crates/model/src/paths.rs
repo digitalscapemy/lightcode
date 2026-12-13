@@ -26,15 +26,30 @@ fn win_plain(c: char) -> bool {
 /// off the clipboard) since a CR/LF would submit the command line. Windows:
 /// `"` is illegal in a real path, so a path carrying one is spoofed: reject.
 /// POSIX: single-quote and escape any embedded `'`.
+///
+/// Every control character is refused, not only CR/LF/NUL: ESC or a C1 byte
+/// typed at a prompt is a key, not text.
+///
+/// Windows: `$` and the backtick are legal in a file name, and PowerShell
+/// expands both inside double quotes, so a dropped `C:\x\$(calc).txt` would
+/// run calc the moment Enter was pressed (v1.0.3 had this). Such a path goes
+/// in PowerShell's single quotes, where nothing expands and `'` is doubled.
+/// Everything else keeps the double quotes cmd also understands.
 pub fn shell_arg(p: &str, windows: bool) -> Option<String> {
-    if p.contains(['\r', '\n', '\0']) {
+    if p.chars().any(char::is_control) {
         return None;
     }
     if windows {
         if !p.is_empty() && p.chars().all(win_plain) {
             return Some(p.to_string());
         }
-        return if p.contains('"') { None } else { Some(format!("\"{p}\"")) };
+        if p.contains('"') {
+            return None;
+        }
+        if p.contains(['$', '`']) {
+            return Some(format!("'{}'", p.replace('\'', "''")));
+        }
+        return Some(format!("\"{p}\""));
     }
     if !p.is_empty() && p.chars().all(posix_plain) {
         return Some(p.to_string());
@@ -55,6 +70,20 @@ pub fn shell_args<S: AsRef<str>>(paths: &[S], windows: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_expansion_in_a_windows_path_is_never_live() {
+        assert_eq!(shell_arg(r"C:\x\$(calc).txt", true).as_deref(), Some(r"'C:\x\$(calc).txt'"));
+        assert_eq!(shell_arg(r"C:\it's\a`b", true).as_deref(), Some(r"'C:\it''s\a`b'"));
+        assert_eq!(shell_arg(r"C:\My Notes", true).as_deref(), Some(r#""C:\My Notes""#));
+    }
+
+    #[test]
+    fn any_control_character_is_refused() {
+        assert_eq!(shell_arg("/tmp/a\x1bb", false), None);
+        assert_eq!(shell_arg("C:\\a\u{9b}b", true), None);
+        assert_eq!(shell_arg("/tmp/a\tb", false), None);
+    }
 
     const MAC: bool = false;
     const WIN: bool = true;
