@@ -30,6 +30,7 @@ use crate::bridge::{Bridge, UiMsg};
 use crate::pane::{PaneEvent, PaneView};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
+use crate::toast::{self, Tone, Toast};
 
 /// The smallest share of a split a pane may be dragged down to.
 const MIN_SIZE: f64 = 0.1;
@@ -43,7 +44,7 @@ pub trait Overlay: Render {}
 type SplitBounds = Rc<RefCell<HashMap<(String, Vec<usize>), Bounds<Pixels>>>>;
 pub type ShortcutHook = Box<dyn Fn(ShortcutAction, &mut Window, &mut Context<Workspace>)>;
 
-struct GutterDrag {
+pub(crate) struct GutterDrag {
     tab: String,
     path: Vec<usize>,
     index: usize,
@@ -66,28 +67,31 @@ pub enum WorkspaceCommand {
 
 pub struct Workspace {
     pub store: Store,
-    ptys: Arc<PtyManager>,
-    bridge: Arc<Bridge>,
-    panes: HashMap<String, Entity<PaneView>>,
+    pub(crate) ptys: Arc<PtyManager>,
+    pub(crate) bridge: Arc<Bridge>,
+    pub(crate) panes: HashMap<String, Entity<PaneView>>,
     /// Tabs whose panes are not built yet (see materialize_tab).
-    deferred: Vec<String>,
-    last_focused: HashMap<String, String>,
-    maximized: HashMap<String, String>,
-    focused_pane: Option<String>,
-    drag: Option<GutterDrag>,
-    split_bounds: SplitBounds,
-    focus: FocusHandle,
-    tab_rename: Option<(String, Entity<TextInput>)>,
-    default_cwd: String,
-    state_store: StateStore,
-    data_dir: PathBuf,
+    pub(crate) deferred: Vec<String>,
+    pub(crate) last_focused: HashMap<String, String>,
+    pub(crate) maximized: HashMap<String, String>,
+    pub(crate) focused_pane: Option<String>,
+    pub(crate) drag: Option<GutterDrag>,
+    pub(crate) split_bounds: SplitBounds,
+    pub(crate) focus: FocusHandle,
+    pub(crate) tab_rename: Option<(String, Entity<TextInput>)>,
+    pub(crate) default_cwd: String,
+    pub(crate) state_store: StateStore,
+    pub(crate) data_dir: PathBuf,
     /// Called with every shortcut the workspace does not handle itself (the
     /// app's panels: palette, fan-out, git tree...).
     pub on_unhandled: Option<ShortcutHook>,
     /// The overlay drawn over everything, if any.
     pub overlay: Option<gpui::AnyView>,
-    subs: HashMap<String, Subscription>,
-    _tasks: Vec<gpui::Task<()>>,
+    pub(crate) overlay_sub: Option<Subscription>,
+    pub(crate) toasts: Vec<Toast>,
+    pub(crate) next_toast: u64,
+    pub(crate) subs: HashMap<String, Subscription>,
+    pub(crate) _tasks: Vec<gpui::Task<()>>,
 }
 
 pub fn basename(p: &str) -> String {
@@ -151,6 +155,9 @@ impl Workspace {
             data_dir: data_dir.to_path_buf(),
             on_unhandled: None,
             overlay: None,
+            overlay_sub: None,
+            toasts: Vec::new(),
+            next_toast: 0,
             subs: HashMap::new(),
             _tasks: vec![events, saver],
         };
@@ -162,7 +169,7 @@ impl Workspace {
         ws
     }
 
-    fn save(&self, state: &PersistedState) {
+    pub(crate) fn save(&self, state: &PersistedState) {
         if let Ok(v) = serde_json::to_value(state) {
             self.state_store.save(&v);
         }
@@ -174,7 +181,7 @@ impl Workspace {
         self.save(&s);
     }
 
-    fn persist(&mut self) {
+    pub(crate) fn persist(&mut self) {
         self.store.persist(now_ms());
     }
 
@@ -249,7 +256,7 @@ impl Workspace {
     }
 
     /// Build a deferred tab's panes and start its shells. Safe to call twice.
-    fn materialize_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn materialize_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.deferred.iter().position(|t| t == tab_id) else { return };
         self.deferred.remove(pos);
         let Some(tab) = self.store.state.tabs.iter().find(|t| t.id == tab_id).cloned() else { return };
@@ -274,7 +281,7 @@ impl Workspace {
 
     // ---------- panes ----------
 
-    fn build_pane(&mut self, node: &PaneNode, cwd: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<PaneView> {
+    pub(crate) fn build_pane(&mut self, node: &PaneNode, cwd: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<PaneView> {
         let id = node.id.clone();
         let (wake, wakes) = wake_channel();
         let mgr: Arc<OnceLock<Arc<PtyManager>>> = Arc::new(OnceLock::new());
@@ -316,7 +323,7 @@ impl Workspace {
         pane
     }
 
-    fn spawn_pane(&mut self, pane_id: &str) {
+    pub(crate) fn spawn_pane(&mut self, pane_id: &str) {
         let Some(tab) = self.store.tab_of_pane(pane_id) else { return };
         let node = split_tree::pane_nodes(&tab.layout).into_iter().find(|n| n.id == pane_id).cloned();
         let Some(node) = node else { return };
@@ -345,7 +352,7 @@ impl Workspace {
         }
     }
 
-    fn on_msg(&mut self, msg: UiMsg, cx: &mut Context<Self>) {
+    pub(crate) fn on_msg(&mut self, msg: UiMsg, cx: &mut Context<Self>) {
         match msg {
             UiMsg::FirstOutput(id) => {
                 if let Some(p) = self.panes.get(&id) {
@@ -379,7 +386,7 @@ impl Workspace {
         }
     }
 
-    fn set_pane_cwd(&mut self, pane_id: &str, cwd: &str, cx: &mut Context<Self>) {
+    pub(crate) fn set_pane_cwd(&mut self, pane_id: &str, cwd: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.store.tab_of_pane_mut(pane_id) {
             for n in split_tree::pane_nodes_mut(&mut tab.layout) {
                 if n.id == pane_id {
@@ -400,7 +407,7 @@ impl Workspace {
         task.detach();
     }
 
-    fn on_pane_event(&mut self, id: &str, e: &PaneEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_pane_event(&mut self, id: &str, e: &PaneEvent, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             PaneEvent::Focused => self.note_focus(id, cx),
             PaneEvent::CloseRequested => self.close_pane(id, window, cx),
@@ -444,7 +451,7 @@ impl Workspace {
     /// Ctrl/Cmd+V: text as text; copied files as quoted paths; an image is
     /// saved to a temp file and its quoted path pasted, which is how an agent
     /// is handed a screenshot.
-    fn paste_into(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn paste_into(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.panes.get(id) else { return };
         let term = p.read(cx).term.clone();
         let Some(item) = cx.read_from_clipboard() else { return };
@@ -495,7 +502,7 @@ impl Workspace {
         }
     }
 
-    fn note_focus(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn note_focus(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.focused_pane.as_deref() == Some(id) {
             return;
         }
@@ -579,7 +586,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn drop_pane(&mut self, pid: &str) {
+    pub(crate) fn drop_pane(&mut self, pid: &str) {
         self.ptys.kill(pid);
         self.bridge.forget(pid);
         self.panes.remove(pid);
@@ -605,7 +612,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn begin_tab_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn begin_tab_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.store.state.tabs.iter().find(|t| t.id == id).map(|t| t.name.clone()) else { return };
         let input = cx.new(|cx| {
             let mut i = TextInput::new("Tab name", cx);
@@ -713,7 +720,7 @@ impl Workspace {
 
     // ---------- shortcuts ----------
 
-    fn nav(&mut self, f: impl FnOnce(&TabState, &str) -> Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn nav(&mut self, f: impl FnOnce(&TabState, &str) -> Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.store.active_tab().cloned() else { return };
         let from = self.focused_pane.clone().unwrap_or_else(|| split_tree::first_pane_id(&tab.layout).to_string());
         if let Some(to) = f(&tab, &from) {
@@ -1190,13 +1197,72 @@ impl Render for Workspace {
             .child(tabbar)
             .child(div().flex_1().min_h_0().child(content));
         if let Some(o) = self.overlay.clone() {
-            root = root.child(o);
+            root = root.child(div().absolute().inset_0().child(o));
+        }
+        if !self.toasts.is_empty() {
+            let me = cx.entity().downgrade();
+            root = root.child(toast::render_stack(&self.toasts, move |id, _, cx| {
+                let _ = me.update(cx, |w, cx| w.dismiss_toast(id, cx));
+            }));
         }
         root
     }
 }
 
 impl Workspace {
+    /// Show a view over the workspace (palette, dialog, panel). It closes by
+    /// emitting gpui's DismissEvent; focus then returns to the pane.
+    pub fn open_overlay<V>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>)
+    where
+        V: Render + Focusable + gpui::EventEmitter<gpui::DismissEvent>,
+    {
+        let sub = cx.subscribe_in(&view, window, |w, _, _: &gpui::DismissEvent, window, cx| w.close_overlay(window, cx));
+        let h = view.read(cx).focus_handle(cx);
+        self.overlay = Some(view.into());
+        self.overlay_sub = Some(sub);
+        window.focus(&h, cx);
+        cx.notify();
+    }
+
+    pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.overlay_sub = None;
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    pub fn toast(&mut self, tone: Tone, title: impl Into<SharedString>, detail: Option<String>, cx: &mut Context<Self>) -> u64 {
+        self.toast_with(tone, title, detail, None, cx)
+    }
+
+    pub fn toast_with(
+        &mut self,
+        tone: Tone,
+        title: impl Into<SharedString>,
+        detail: Option<String>,
+        action: Option<(SharedString, toast::ToastAction)>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.next_toast += 1;
+        let id = self.next_toast;
+        let life = toast::lifetime(tone, None);
+        self.toasts.push(Toast { id, tone, title: title.into(), detail: detail.map(Into::into), action, expires_at: life.map(|l| now_ms() + l) });
+        if let Some(l) = life {
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(l)).await;
+                let _ = this.update(cx, |w, cx| w.dismiss_toast(id, cx));
+            });
+            task.detach();
+        }
+        cx.notify();
+        id
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|t| t.id != id);
+        cx.notify();
+    }
+
     pub fn panes(&self) -> &HashMap<String, Entity<PaneView>> {
         &self.panes
     }
