@@ -1057,7 +1057,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation();
-                        w.close_tab(&close_id, window, cx)
+                        w.close_tab_with_worktrees(&close_id, window, cx)
                     })),
             );
             let click_id = id.clone();

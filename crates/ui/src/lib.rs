@@ -19,6 +19,7 @@ pub mod settings;
 pub mod setup;
 pub mod shortcut_help;
 pub mod squad_ui;
+pub mod tab_close;
 pub mod text_input;
 pub mod theme;
 pub mod toast;
