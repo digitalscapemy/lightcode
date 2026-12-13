@@ -84,6 +84,7 @@ fn main() {
 
     application().run(move |cx: &mut App| {
         ui::text_input::bind_keys(cx);
+        ui::wiring::install(cx, None);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -99,7 +100,11 @@ fn main() {
         let ui_rx = std::sync::Mutex::new(Some(ui_rx));
         cx.open_window(options, move |window, cx| {
             let rx = ui_rx.lock().unwrap().take().expect("one window");
-            let ws = cx.new(|cx| Workspace::new(ptys.clone(), bridge.clone(), rx, &data_dir, window, cx));
+            let ws = cx.new(|cx| {
+                let mut ws = Workspace::new(ptys.clone(), bridge.clone(), rx, &data_dir, window, cx);
+                ui::wiring::restore_panels(&mut ws, window, cx);
+                ws
+            });
             schedule_update_check(ws.downgrade(), window, cx);
             let wsq = ws.clone();
             window.on_window_should_close(cx, move |_, cx| {

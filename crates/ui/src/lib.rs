@@ -1,6 +1,7 @@
 //! Light Code's views, drawn with gpui. The app crate wires them to core.
 
 pub mod about;
+pub mod babysitter_ui;
 pub mod bridge;
 pub mod components;
 pub mod crew_strip;
@@ -23,4 +24,5 @@ pub mod toast;
 pub mod usage_badge;
 pub mod usage_view;
 pub mod welcome;
+pub mod wiring;
 pub mod workspace;

@@ -318,8 +318,9 @@ pub fn open_prompt(
 fn reopen_panel_later(ws: WeakEntity<Workspace>, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
         let _ = ws.update(cx, |w, cx| {
-            if w.overlay.is_none() && w.store.state.orch_panel_open {
-                open_panel_view(w, window, cx);
+            // Docked now: nothing to reopen, but the keyboard goes back.
+            if w.overlay.is_none() {
+                w.refocus(window, cx);
             }
         });
     });
@@ -1255,13 +1256,13 @@ impl OrchPanel {
 
     fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ws) = self.ws.upgrade() {
-            ws.update(cx, |w, _| {
+            ws.update(cx, |w, cx| {
                 w.store.state.orch_panel_open = false;
                 w.persist();
+                w.refocus(window, cx);
+                cx.notify();
             });
         }
-        cx.emit(DismissEvent);
-        let _ = window;
     }
 
     fn render_crew(&self, ws: &Workspace, crew: &PanelCrew, reports: &[(String, SquadReportFile)], cx: &App) -> AnyElement {
@@ -1567,11 +1568,7 @@ impl Render for OrchPanel {
 
         div()
             .id("orch-panel")
-            .absolute()
-            .right_0()
-            .top(theme::TABBAR_H)
-            .bottom_0()
-            .w(px(PANEL_W))
+            .size_full()
             .flex()
             .flex_col()
             .bg(theme::bg_panel())
@@ -1594,37 +1591,47 @@ impl Render for OrchPanel {
     }
 }
 
-fn open_panel_view(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+/// The panel's one view, kept for the life of the app.
+#[derive(Default)]
+struct OrchGlobal {
+    view: Option<Entity<OrchPanel>>,
+}
+
+impl Global for OrchGlobal {}
+
+/// The panel view, for Workspace::render to dock as a column while
+/// `orch_panel_open` is set.
+pub fn orch_panel_view(_ws: &mut Workspace, cx: &mut Context<Workspace>) -> Entity<OrchPanel> {
+    if let Some(v) = cx.try_global::<OrchGlobal>().and_then(|g| g.view.clone()) {
+        return v;
+    }
     let me = cx.entity();
     let view = cx.new(|cx| OrchPanel::new(me, cx));
-    ws.open_overlay(view, window, cx);
-    // Read while you work: the keyboard stays with the pane.
-    ws.refocus(window, cx);
-    ws.sync_report_watches(cx);
+    cx.default_global::<OrchGlobal>().view = Some(view.clone());
+    view
 }
 
-fn panel_showing(ws: &Workspace) -> bool {
-    ws.overlay.as_ref().is_some_and(|v| v.entity_type() == std::any::TypeId::of::<OrchPanel>())
-}
+pub const ORCH_PANEL_W: f32 = PANEL_W;
 
-/// Show or hide the Orchestra panel, and remember which.
+/// Show or hide the Orchestra panel, and remember which. It is a column
+/// beside the panes: read while you work, so the keyboard stays with the pane.
 pub fn toggle_orch_panel(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    if panel_showing(ws) {
-        ws.store.state.orch_panel_open = false;
-        ws.close_overlay(window, cx);
-    } else {
-        ws.store.state.orch_panel_open = true;
-        open_panel_view(ws, window, cx);
+    ws.store.state.orch_panel_open = !ws.store.state.orch_panel_open;
+    if ws.store.state.orch_panel_open {
+        orch_panel_view(ws, cx);
+        ws.sync_report_watches(cx);
     }
     ws.persist();
+    ws.refocus(window, cx);
+    cx.notify();
 }
 
 /// Bring the panel back after a restart if it was open, and start watching
 /// the restored crews' reports.
-pub fn restore_orch_panel(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+pub fn restore_orch_panel(ws: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspace>) {
     ws.sync_report_watches(cx);
-    if ws.store.state.orch_panel_open && ws.overlay.is_none() {
-        open_panel_view(ws, window, cx);
+    if ws.store.state.orch_panel_open {
+        orch_panel_view(ws, cx);
     }
 }
 

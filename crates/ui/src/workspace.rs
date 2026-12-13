@@ -88,6 +88,9 @@ pub struct Workspace {
     /// The overlay drawn over everything, if any.
     pub overlay: Option<gpui::AnyView>,
     pub(crate) overlay_sub: Option<Subscription>,
+    pub(crate) babysitter_ticking: bool,
+    /// The worker strip under each orchestra lead's header.
+    pub(crate) strips: HashMap<String, Entity<crate::crew_strip::CrewStrip>>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) next_toast: u64,
     pub(crate) subs: HashMap<String, Subscription>,
@@ -156,6 +159,8 @@ impl Workspace {
             on_unhandled: None,
             overlay: None,
             overlay_sub: None,
+            babysitter_ticking: false,
+            strips: HashMap::new(),
             toasts: Vec::new(),
             next_toast: 0,
             subs: HashMap::new(),
@@ -363,12 +368,15 @@ impl Workspace {
                 if let Some(p) = self.panes.get(&id) {
                     p.update(cx, |p, cx| p.show_exit(code, cx));
                 }
+                self.crew_event(&id, model::crew::CrewEventKind::Exited, Default::default(), cx);
+                self.store.forget_crew_signals(&id);
             }
             UiMsg::Cwd(id, cwd) => {
                 // The shell drew its prompt: a command queued for this pane
                 // (fan-out, squad) can be typed now, as v1.0.3 did.
                 self.flush_pending_command(&id);
-                self.set_pane_cwd(&id, &cwd, cx)
+                self.set_pane_cwd(&id, &cwd, cx);
+                crate::git_tree::refresh_git_panel(self, cx);
             }
             UiMsg::Usage(u) => {
                 let id = u.pane_id.clone();
@@ -382,7 +390,19 @@ impl Workspace {
                 let id = u.pane_id.clone();
                 let estimated = u.source == Some(core_lc::types::StatusSource::Heuristic);
                 let (status, tool) = (u.status, u.last_tool.clone());
-                self.store.note_status(u);
+                let prev = self.store.note_status(u);
+                if prev != Some(status) {
+                    let detail = (status == PaneStatus::WaitingApproval).then(|| tool.clone()).flatten();
+                    let extra = crate::orch_panel::EventExtra {
+                        state: Some(model::crew_events::status_word(status).to_string()),
+                        detail,
+                        ..Default::default()
+                    };
+                    self.crew_event(&id, model::crew::CrewEventKind::Status, extra, cx);
+                }
+                // The babysitter types into a pane on its own: only on the
+                // agent's word that a turn ended, never on a guess.
+                self.babysitter_status(&id, status, estimated, cx);
                 if let Some(p) = self.panes.get(&id) {
                     p.update(cx, |p, cx| p.set_status(Some(status), tool, estimated, cx));
                 }
@@ -448,8 +468,8 @@ impl Workspace {
                     cx.open_url(url);
                 }
             }
-            PaneEvent::ManualInput => {}
-            PaneEvent::MenuRequested => self.toggle_maximize(id, window, cx),
+            PaneEvent::ManualInput => self.babysitter_manual_input(id, cx),
+            PaneEvent::MenuRequested(at) => crate::pane_menu::open_pane_menu(self, id, *at, window, cx),
         }
     }
 
@@ -542,6 +562,9 @@ impl Workspace {
 
     pub fn open_tab(&mut self, tab: TabState, window: &mut Window, cx: &mut Context<Self>) {
         let id = tab.id.clone();
+        if !tab.project_path.is_empty() && tab.project_path != self.default_cwd {
+            crate::welcome::note_recent_project(self, &tab.project_path, cx);
+        }
         self.store.state.tabs.push(tab);
         self.deferred.push(id.clone());
         self.activate_tab(&id, window, cx);
@@ -570,10 +593,16 @@ impl Workspace {
 
     pub fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.store.state.tabs.iter().position(|t| t.id == id) else { return };
+        for pid in split_tree::pane_ids(&self.store.state.tabs[pos].layout) {
+            // While its node still says which crew it was in.
+            self.crew_event(&pid, model::crew::CrewEventKind::Closed, Default::default(), cx);
+            self.babysitter_forget(&pid, cx);
+        }
         let tab = self.store.state.tabs.remove(pos);
         for pid in split_tree::pane_ids(&tab.layout) {
             self.drop_pane(&pid);
         }
+        self.settle_crews(cx);
         self.deferred.retain(|t| t != id);
         self.last_focused.remove(id);
         self.maximized.remove(id);
@@ -592,6 +621,8 @@ impl Workspace {
     }
 
     pub(crate) fn drop_pane(&mut self, pid: &str) {
+        self.store.forget_crew_signals(pid);
+        self.strips.remove(pid);
         self.ptys.kill(pid);
         self.bridge.forget(pid);
         self.panes.remove(pid);
@@ -690,6 +721,8 @@ impl Workspace {
         let Some(pos) = self.store.state.tabs.iter().position(|t| t.id == tab_id) else { return };
         let layout = self.store.state.tabs[pos].layout.clone();
         let order = split_tree::pane_ids(&layout);
+        self.crew_event(pane_id, model::crew::CrewEventKind::Closed, Default::default(), cx);
+        self.babysitter_forget(pane_id, cx);
         match split_tree::remove_pane(layout, pane_id) {
             None => {
                 // The last pane: the tab goes with it.
@@ -702,6 +735,7 @@ impl Workspace {
             self.maximized.remove(&tab_id);
         }
         self.drop_pane(pane_id);
+        self.settle_crews(cx);
         // Focus the pane that took its place: the one before it, else after.
         let idx = order.iter().position(|p| p == pane_id).unwrap_or(0);
         let next = order.iter().take(idx).rev().chain(order.iter().skip(idx + 1)).find(|p| self.panes.contains_key(*p)).cloned();
@@ -799,6 +833,10 @@ impl Workspace {
                 self.persist();
             }
             _ => {
+                if crate::wiring::route_shortcut(self, action, window, cx) {
+                    cx.notify();
+                    return true;
+                }
                 if let Some(f) = self.on_unhandled.take() {
                     f(action, window, cx);
                     self.on_unhandled = Some(f);
@@ -824,6 +862,11 @@ impl Workspace {
     }
 
     fn on_key_capture(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Enter on the welcome page (nothing else has focus there).
+        if crate::welcome::welcome_enter_key(self, ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // A real text field (a rename box, the palette's search) gets its
         // keystrokes before the app's shortcuts.
         if self.tab_rename.is_some() || self.overlay.is_some() {
@@ -1093,9 +1136,67 @@ impl Workspace {
             // The empty stretch of the tab bar drags the window.
             .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
             .child(div().flex().items_center().child(search))
-            .child(div().w(theme::SPACE_3))
+            .child(self.render_toolbar(cx))
+            .child(div().w(theme::SPACE_2))
             .when(!cfg!(target_os = "macos"), |d| d.child(controls))
             .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// The tab bar's buttons, in v1.0.3's groups, then the version.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::wiring::Tool;
+        let mut bar = div().flex().items_center().gap(px(2.)).ml(theme::SPACE_2);
+        for (g, group) in Tool::GROUPS.iter().enumerate() {
+            if g > 0 {
+                bar = bar.child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(theme::border_strong()));
+            }
+            for &tool in group.iter() {
+                let on = tool.is_on(self);
+                let mut b = div()
+                    .id(tool.id())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(theme::BUTTON_H)
+                    .min_w(theme::BUTTON_H)
+                    .px(px(6.))
+                    .justify_center()
+                    .rounded(theme::RADIUS_MD)
+                    .text_color(if on { theme::fg() } else { theme::fg_muted() })
+                    .when(on, |d| d.bg(theme::bg_active()))
+                    .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
+                    .child(div().text_size(px(14.)).child(tool.icon()));
+                if let Some(label) = tool.label() {
+                    b = b.child(label);
+                }
+                b = b.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |w, e: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let at = gpui::point(e.position.x, theme::TABBAR_H);
+                        tool.run(w, Some(at), window, cx);
+                    }),
+                );
+                bar = bar.child(b);
+            }
+        }
+        bar.child(
+            div()
+                .id("version-btn")
+                .ml(px(6.))
+                .px(px(6.))
+                .h(theme::BUTTON_H)
+                .flex()
+                .items_center()
+                .rounded(theme::RADIUS_MD)
+                .text_size(theme::FS_XS)
+                .text_color(theme::fg_subtle())
+                .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
+                .child(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .on_click(cx.listener(|w, _, window, cx| crate::about::open_about(w, window, cx))),
+        )
     }
 }
 
@@ -1155,36 +1256,31 @@ impl Render for Workspace {
                 });
             }
         }
+        self.sync_strips(cx);
         let tabbar = self.render_tabbar(window, cx);
         let content = match self.store.active_tab().cloned() {
             Some(tab) => match self.maximized.get(&tab.id).and_then(|p| self.panes.get(p)) {
                 Some(p) => div().size_full().child(p.clone()).into_any_element(),
                 None => self.render_node(&tab.id, &tab.layout, Vec::new(), cx),
             },
-            None => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(theme::SPACE_3)
-                .text_color(theme::fg_muted())
-                .child("No terminals open")
-                .child(
-                    div()
-                        .id("empty-new-tab")
-                        .px(theme::SPACE_3)
-                        .h(theme::BUTTON_H)
-                        .flex()
-                        .items_center()
-                        .rounded(theme::RADIUS_MD)
-                        .bg(theme::accent())
-                        .text_color(theme::on_accent())
-                        .child("New terminal")
-                        .on_click(cx.listener(|w, _, window, cx| w.new_tab(None, window, cx))),
-                )
-                .into_any_element(),
+            None => crate::welcome::welcome_empty_state(self, cx),
         };
+        // An orchestra's link lines, drawn over the tab's panes.
+        let links = crate::crew_strip::crew_links_overlay(self, None, cx);
+        let mut main = div().relative().flex_1().min_w_0().h_full().child(content);
+        if let Some(l) = links {
+            main = main.child(l);
+        }
+        // The docked panels: real columns beside the panes, never covering them.
+        let mut row = div().flex_1().min_h_0().flex().flex_row().child(main);
+        if self.store.state.git_panel_open {
+            let panel = crate::git_tree::git_panel_view(self, cx);
+            row = row.child(div().flex_none().h_full().w(crate::git_tree::PANEL_W).border_l_1().border_color(theme::border()).child(panel));
+        }
+        if self.store.state.orch_panel_open {
+            let panel = crate::orch_panel::orch_panel_view(self, cx);
+            row = row.child(div().flex_none().h_full().w(px(crate::orch_panel::ORCH_PANEL_W)).border_l_1().border_color(theme::border()).child(panel));
+        }
         let mut root = div()
             .id("workspace")
             .relative()
@@ -1200,7 +1296,7 @@ impl Render for Workspace {
             .on_mouse_move(cx.listener(Self::on_drag_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_drag_end))
             .child(tabbar)
-            .child(div().flex_1().min_h_0().child(content));
+            .child(row);
         if let Some(o) = self.overlay.clone() {
             root = root.child(div().absolute().inset_0().child(o));
         }
@@ -1215,6 +1311,36 @@ impl Render for Workspace {
 }
 
 impl Workspace {
+    /// Every orchestra lead has its worker strip; nothing else has one.
+    fn sync_strips(&mut self, cx: &mut Context<Self>) {
+        let leads: Vec<String> = self.panes.keys().filter(|id| self.is_crew_lead(id)).cloned().collect();
+        let gone: Vec<String> = self.strips.keys().filter(|id| !leads.contains(id)).cloned().collect();
+        for id in gone {
+            self.strips.remove(&id);
+            if let Some(p) = self.panes.get(&id) {
+                p.update(cx, |p, cx| {
+                    p.strip = None;
+                    cx.notify();
+                });
+            }
+        }
+        let me = cx.entity().downgrade();
+        for id in leads {
+            if self.strips.contains_key(&id) {
+                continue;
+            }
+            let strip = cx.new(|cx| crate::crew_strip::CrewStrip::new(id.clone(), me.clone(), cx));
+            if let Some(p) = self.panes.get(&id) {
+                let view: gpui::AnyView = strip.clone().into();
+                p.update(cx, |p, cx| {
+                    p.strip = Some(view);
+                    cx.notify();
+                });
+            }
+            self.strips.insert(id, strip);
+        }
+    }
+
     /// Show a view over the workspace (palette, dialog, panel). It closes by
     /// emitting gpui's DismissEvent; focus then returns to the pane.
     pub fn open_overlay<V>(&mut self, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>)

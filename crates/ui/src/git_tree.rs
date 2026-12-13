@@ -694,7 +694,6 @@ fn bg_then<R: Send + 'static>(
 #[derive(Default)]
 struct GitGlobal {
     panel: Option<Entity<GitPanel>>,
-    dock: Option<WeakEntity<GitDock>>,
 }
 
 impl Global for GitGlobal {}
@@ -715,52 +714,37 @@ pub fn git_panel_view(_ws: &mut Workspace, cx: &mut Context<Workspace>) -> Entit
     panel
 }
 
-fn dock_shown(ws: &Workspace, cx: &App) -> bool {
-    let dock = cx.try_global::<GitGlobal>().and_then(|g| g.dock.as_ref()).and_then(|d| d.upgrade());
-    match (dock, ws.overlay.as_ref()) {
-        (Some(d), Some(o)) => d.entity_id() == o.entity_id(),
-        _ => false,
-    }
+fn dock_shown(ws: &Workspace, _cx: &App) -> bool {
+    ws.store.state.git_panel_open
 }
 
-fn show_dock(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let panel = git_panel_view(ws, cx);
-    let dock = cx.new(|_| GitDock { panel });
-    cx.default_global::<GitGlobal>().dock = Some(dock.downgrade());
-    ws.open_overlay(dock, window, cx);
-    // Glanced at while you work: the keyboard stays with the pane.
-    ws.refocus(window, cx);
+/// The panel is a real column beside the panes (Workspace::render draws it
+/// while `git_panel_open` is set): it never takes the keyboard or covers
+/// anything, and other dialogs open over it without closing it.
+fn show_dock(ws: &mut Workspace, _window: &mut Window, cx: &mut Context<Workspace>) {
+    git_panel_view(ws, cx);
     refresh_soon(cx, true);
+    cx.notify();
 }
 
 /// Open or close the Worktrees panel, and remember which.
 pub fn toggle_git_panel(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    if dock_shown(ws, cx) {
-        set_open(ws, false, window, cx);
-    } else {
-        ws.store.state.git_panel_open = true;
-        ws.persist();
-        show_dock(ws, window, cx);
-    }
+    let open = !dock_shown(ws, cx);
+    set_open(ws, open, window, cx);
 }
 
 fn set_open(ws: &mut Workspace, open: bool, window: &mut Window, cx: &mut Context<Workspace>) {
     ws.store.state.git_panel_open = open;
     ws.persist();
     if open {
-        if !dock_shown(ws, cx) {
-            show_dock(ws, window, cx);
-        }
-    } else if dock_shown(ws, cx) {
-        ws.close_overlay(window, cx);
+        show_dock(ws, window, cx);
     }
     cx.notify();
 }
 
-/// Bring the panel back if it is meant to be open and nothing else is drawn
-/// over the workspace: at start-up, and after another overlay closes.
+/// Bring the panel back at start-up if it was open.
 pub fn restore_git_panel(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    if ws.store.state.git_panel_open && ws.overlay.is_none() {
+    if ws.store.state.git_panel_open {
         show_dock(ws, window, cx);
     }
 }
@@ -994,28 +978,6 @@ pub fn open_worktree_dialog(ws: &mut Workspace, pane_id: &str, window: &mut Wind
             }
         });
     });
-}
-
-// ---------- the dock (overlay positioning) ----------
-
-/// Pins the panel to the right edge below the tab bar, over the panes,
-/// without dimming anything. Clicks outside the panel go through to the panes.
-pub struct GitDock {
-    panel: Entity<GitPanel>,
-}
-
-impl EventEmitter<DismissEvent> for GitDock {}
-
-impl Focusable for GitDock {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.panel.read(cx).focus.clone()
-    }
-}
-
-impl Render for GitDock {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().relative().child(div().absolute().right_0().top(theme::TABBAR_H).bottom_0().w(PANEL_W).child(self.panel.clone()))
-    }
 }
 
 // ---------- the panel ----------

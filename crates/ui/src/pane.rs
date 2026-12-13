@@ -29,7 +29,8 @@ pub enum PaneEvent {
     FilesDropped(Vec<std::path::PathBuf>),
     OpenLink(String),
     ManualInput,
-    MenuRequested,
+    /// The ⋮ button, with where the menu should open.
+    MenuRequested(gpui::Point<gpui::Pixels>),
 }
 
 pub struct PaneView {
@@ -50,6 +51,8 @@ pub struct PaneView {
     exited: Option<u32>,
     started: bool,
     renaming: Option<Entity<TextInput>>,
+    /// An orchestra lead's worker strip, between the header and the terminal.
+    pub strip: Option<gpui::AnyView>,
     _subs: Vec<Subscription>,
 }
 
@@ -113,6 +116,7 @@ impl PaneView {
             exited: None,
             started: false,
             renaming: None,
+            strip: None,
             _subs: vec![sub],
         }
     }
@@ -337,8 +341,13 @@ impl Render for PaneView {
         header = header
             .child(
                 Self::header_button("pane-menu", "\u{22ee}", "Pane menu")
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::MenuRequested))),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, e: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(PaneEvent::MenuRequested(e.position));
+                        }),
+                    ),
             )
             .child(
                 Self::header_button("pane-close", "\u{00d7}", "Close pane")
@@ -388,6 +397,7 @@ impl Render for PaneView {
             .overflow_hidden()
             .bg(theme::term_bg())
             .child(header)
+            .children(self.strip.clone())
             .child(body)
             .on_mouse_down(MouseButton::Left, cx.listener(|p, _, w, cx| {
                 if p.renaming.is_none() {
