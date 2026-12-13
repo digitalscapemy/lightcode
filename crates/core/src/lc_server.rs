@@ -51,10 +51,47 @@ pub trait LcHandler: Send + Sync {
 /// asterisk as a list where everything was safe to drive.
 pub fn socket_path(data_dir: &Path, pid: u32) -> PathBuf {
     if cfg!(windows) {
-        PathBuf::from(format!("{LC_PIPE_PREFIX}{pid}"))
+        // The pipe namespace is machine-wide and a pid is easy to guess, so the
+        // name also carries 64 random bits: nobody can sit on it in advance.
+        // Panes learn it from LIGHTCODE_LC_SOCKET, never by building it.
+        let mut r = [0u8; 8];
+        getrandom::fill(&mut r).expect("OS random source");
+        let tag: String = r.iter().map(|b| format!("{b:02x}")).collect();
+        PathBuf::from(format!("{LC_PIPE_PREFIX}{pid}-{tag}"))
     } else {
-        data_dir.join(format!("{LC_SOCKET_PREFIX}{pid}{LC_SOCKET_SUFFIX}"))
+        socket_dir(data_dir).join(format!("{LC_SOCKET_PREFIX}{pid}{LC_SOCKET_SUFFIX}"))
     }
+}
+
+/// The folder unix sockets live in: private to this user (0700), so the
+/// socket is never reachable by anyone else, even in the moment between bind
+/// and chmod.
+pub fn socket_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("lc").join("run")
+}
+
+/// Make the socket folder and prove it is ours and closed to everyone else.
+/// Refuses (and so leaves the switch off) rather than bind somewhere open.
+#[cfg(unix)]
+fn private_socket_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    let m = fs::symlink_metadata(dir)?;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    if !m.is_dir() || m.uid() != me || m.mode() & 0o077 != 0 {
+        return Err(std::io::Error::new(ErrorKind::PermissionDenied, "the lc socket folder is not private to this user"));
+    }
+    Ok(())
+}
+
+/// Owner (and SYSTEM) only, protected from inherited entries. The default
+/// named-pipe DACL lets everyone read; nobody but this user has any business here.
+#[cfg(windows)]
+fn owner_only() -> std::io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor> {
+    let sddl = widestring::U16CString::from_str("D:P(A;;GA;;;OW)(A;;GA;;;SY)").map_err(std::io::Error::other)?;
+    interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(&sddl)
 }
 
 /// The pid a socket filename belongs to, or None when the name is not one we
@@ -68,6 +105,7 @@ pub fn socket_owner_pid(name: &str) -> Option<u32> {
 /// whose process is gone: a pid that still answers may be a Light Code
 /// somebody is using, and deleting its socket is the accident the pid exists
 /// to prevent.
+#[cfg(unix)]
 fn sweep_dead_sockets(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for e in entries.flatten() {
@@ -116,6 +154,7 @@ struct Running {
 
 pub struct LcServer {
     path: PathBuf,
+    #[cfg_attr(windows, allow(dead_code))] // the socket folder is a unix thing
     data_dir: PathBuf,
     handler: Arc<dyn LcHandler>,
     tokens: Mutex<Tokens>,
@@ -195,8 +234,10 @@ impl LcServer {
             Self::shutdown(running.take(), &self.pending, &self.path);
             return Ok(());
         }
-        if !cfg!(windows) {
-            sweep_dead_sockets(&self.data_dir);
+        #[cfg(unix)]
+        {
+            private_socket_dir(&socket_dir(&self.data_dir))?;
+            sweep_dead_sockets(&socket_dir(&self.data_dir));
             // Safe only because the name carries our own pid: anything at this
             // path is this app's own corpse from a run killed before cleanup.
             let _ = fs::remove_file(&self.path);
@@ -204,13 +245,26 @@ impl LcServer {
         let name = self.path.as_os_str().to_fs_name::<GenericFilePath>()?;
         // Blocking accept: a request is answered the moment it arrives. Polling
         // a non-blocking accept put its sleep on every single `lc` call.
-        let listener = ListenerOptions::new().name(name).nonblocking(ListenerNonblockingMode::Neither).create_sync()?;
+        #[allow(unused_mut)]
+        let mut options = ListenerOptions::new().name(name).nonblocking(ListenerNonblockingMode::Neither);
+        #[cfg(windows)]
+        {
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
+            // The first instance is created with FILE_FLAG_FIRST_PIPE_INSTANCE
+            // and remote clients are rejected, both by interprocess itself.
+            options = options.security_descriptor(owner_only()?);
+        }
+        let listener = options.create_sync()?;
         #[cfg(unix)]
         {
-            // Owner only. Named pipes on Windows are governed by an ACL this
-            // does not set, which is why Windows is not claimed to be protected.
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+            // Belt and braces inside the private folder; a failure here is a
+            // socket nobody can vouch for, so the switch stays off.
+            if let Err(e) = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600)) {
+                drop(listener);
+                let _ = fs::remove_file(&self.path);
+                return Err(e);
+            }
         }
         let stop = Arc::new(AtomicBool::new(false));
         let me = Arc::clone(self);
@@ -449,6 +503,41 @@ mod tests {
             s.set_enabled(false).unwrap();
         }
         assert!(request(s.path(), &json!({"cmd":"ls"}), Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn a_name_already_taken_is_refused_not_shared() {
+        // Somebody (another program, another user) holding the name first must
+        // turn the switch off, never leave two listeners behind one name.
+        let d = tempfile::tempdir().unwrap();
+        let first = server(d.path());
+        first.set_enabled(true).unwrap();
+        let squatter = LcServer::at(first.path().to_path_buf(), d.path().into(), Arc::new(Echo));
+        assert!(squatter.set_enabled(true).is_err());
+        assert!(!squatter.is_enabled());
+        assert_eq!(ask(&first, json!({"cmd":"ls"}))["ok"], true);
+        first.stop();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pipe_names_cannot_be_guessed_from_the_pid() {
+        let d = std::path::Path::new("unused");
+        let (a, b) = (socket_path(d, 42), socket_path(d, 42));
+        assert_ne!(a, b);
+        assert!(a.to_string_lossy().starts_with(r"\\.\pipe\lightcode-lc-42-"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_lives_in_a_folder_only_its_owner_can_enter() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let s = LcServer::new(d.path().into(), Arc::new(Echo));
+        s.set_enabled(true).unwrap();
+        let mode = fs::metadata(socket_dir(d.path())).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        s.stop();
     }
 
     #[test]
