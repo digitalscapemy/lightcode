@@ -80,11 +80,40 @@ fn main() {
     };
     let ptys = PtyManager::new(shell, bridge.clone(), usage.clone());
     let hook_usage = usage.clone();
+    // The agent CLI: one socket per running app, answered on the UI thread.
+    let (lc_handler, lc_rx) = ui::lc_handlers::lc_bridge();
+    let lc_server = core_lc::lc_server::LcServer::new(data_dir.clone(), lc_handler);
+    ptys.set_lc_socket(Some(lc_server.path().to_string_lossy().into_owned()));
+    ptys.set_lc_tokens(lc_server.clone());
+    if core_lc::lc_server::load_lc_enabled(&data_dir) {
+        let _ = lc_server.set_enabled(true);
+    }
+    let lc_rx = std::sync::Mutex::new(Some(lc_rx));
     let _watcher = hooks_ok.then(|| HookWatcher::start(hooks.spool.clone(), move |ev| hook_usage.apply_hook(&ev)));
 
+    let usage_keep = usage.clone();
     application().run(move |cx: &mut App| {
         ui::text_input::bind_keys(cx);
-        ui::wiring::install(cx, None);
+        let usage_t = usage.clone();
+        ui::lc_handlers::set_lc_transcripts(cx, Arc::new(move |p: &str| usage_t.transcript_for(p)));
+        let (lc_a, lc_b, lc_dir) = (lc_server.clone(), lc_server.clone(), data_dir.clone());
+        ui::wiring::install(
+            cx,
+            Some(ui::settings::SettingsHooks {
+                lc_is_enabled: Some(std::rc::Rc::new(move |_| lc_a.is_enabled())),
+                // Remember whether it is actually listening, not what was asked:
+                // a failed bind must not come back looking like one that worked.
+                lc_set_enabled: Some(std::rc::Rc::new(move |on, _| {
+                    let _ = lc_b.set_enabled(on);
+                    let now = lc_b.is_enabled();
+                    core_lc::lc_server::save_lc_enabled(&lc_dir, now);
+                    now
+                })),
+                open_usage: None,
+                open_whats_new: None,
+                check_updates: None,
+            }),
+        );
         // Where it was last time; centred on first launch.
         let bounds = ui::workspace::saved_window_bounds(&data_dir)
             .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)));
@@ -100,17 +129,23 @@ fn main() {
         };
         let (ptys, bridge, data_dir) = (ptys.clone(), bridge.clone(), data_dir.clone());
         let ui_rx = std::sync::Mutex::new(Some(ui_rx));
+        let lc_rx = std::sync::Mutex::new(lc_rx.lock().unwrap().take());
+        let lc_stop = lc_server.clone();
         cx.open_window(options, move |window, cx| {
             let rx = ui_rx.lock().unwrap().take().expect("one window");
             let ws = cx.new(|cx| {
                 let mut ws = Workspace::new(ptys.clone(), bridge.clone(), rx, &data_dir, window, cx);
                 ui::wiring::restore_panels(&mut ws, window, cx);
+                if let Some(rx) = lc_rx.lock().unwrap().take() {
+                    ui::lc_handlers::start_lc(&mut ws, rx, window, cx);
+                }
                 ws
             });
             schedule_update_check(ws.downgrade(), window, cx);
             let wsq = ws.clone();
             window.on_window_should_close(cx, move |_, cx| {
                 wsq.update(cx, |w, _| w.flush());
+                lc_stop.stop();
                 true
             });
             ws
@@ -124,5 +159,6 @@ fn main() {
         .detach();
         cx.activate(true);
     });
-    let _ = Arc::strong_count(&usage);
+    // The watchers live as long as the app.
+    drop(usage_keep);
 }
