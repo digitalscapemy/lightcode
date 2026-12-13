@@ -10,6 +10,7 @@ pub mod git_tree;
 pub mod guide;
 pub mod layout_picker;
 pub mod mission_control;
+pub mod notify;
 pub mod orch_panel;
 pub mod palette;
 pub mod pane;

@@ -113,13 +113,13 @@ impl Workspace {
         let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
         let mut state_store = StateStore::new(data_dir);
         state_store.claim();
-        let events = cx.spawn(async move |this, cx| {
+        let events = cx.spawn_in(window, async move |this, cx| {
             while let Some(msg) = ui_rx.next().await {
                 let mut batch = vec![msg];
                 while let Ok(m) = ui_rx.try_recv() {
                     batch.push(m);
                 }
-                if this.update(cx, |w, cx| batch.into_iter().for_each(|m| w.on_msg(m, cx))).is_err() {
+                if this.update_in(cx, |w, window, cx| batch.into_iter().for_each(|m| w.on_msg(m, window, cx))).is_err() {
                     break;
                 }
             }
@@ -363,7 +363,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn on_msg(&mut self, msg: UiMsg, cx: &mut Context<Self>) {
+    pub(crate) fn on_msg(&mut self, msg: UiMsg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             UiMsg::FirstOutput(id) => {
                 if let Some(p) = self.panes.get(&id) {
@@ -396,7 +396,9 @@ impl Workspace {
                 let id = u.pane_id.clone();
                 let estimated = u.source == Some(core_lc::types::StatusSource::Heuristic);
                 let (status, tool) = (u.status, u.last_tool.clone());
+                let update = u.clone();
                 let prev = self.store.note_status(u);
+                self.maybe_notify(prev, &update, window, cx);
                 if prev != Some(status) {
                     let detail = (status == PaneStatus::WaitingApproval).then(|| tool.clone()).flatten();
                     let extra = crate::orch_panel::EventExtra {
