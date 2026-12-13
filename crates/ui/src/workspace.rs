@@ -80,6 +80,7 @@ pub struct Workspace {
     tab_rename: Option<(String, Entity<TextInput>)>,
     default_cwd: String,
     state_store: StateStore,
+    data_dir: PathBuf,
     /// Called with every shortcut the workspace does not handle itself (the
     /// app's panels: palette, fan-out, git tree...).
     pub on_unhandled: Option<ShortcutHook>,
@@ -147,6 +148,7 @@ impl Workspace {
             tab_rename: None,
             default_cwd: home,
             state_store,
+            data_dir: data_dir.to_path_buf(),
             on_unhandled: None,
             overlay: None,
             subs: HashMap::new(),
@@ -468,10 +470,21 @@ impl Workspace {
                         gpui::ImageFormat::Bmp => "bmp",
                         _ => "png",
                     };
-                    let dir = std::env::temp_dir().join("lightcode-paste");
+                    // In the app's own data folder, never a shared temp dir: a
+                    // path someone else can predict there could already be a
+                    // symlink. create_new refuses to follow or reuse one.
+                    let dir = self.data_dir.join("pastes");
                     let _ = std::fs::create_dir_all(&dir);
-                    let file = dir.join(format!("paste-{}.{ext}", now_ms()));
-                    if std::fs::write(&file, &img.bytes).is_ok() {
+                    let mut nonce = [0u8; 6];
+                    let _ = getrandom::fill(&mut nonce);
+                    let tag: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+                    let file = dir.join(format!("paste-{}-{tag}.{ext}", now_ms()));
+                    let written = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&file)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, &img.bytes));
+                    if written.is_ok() {
                         text = model::paths::shell_arg(&file.to_string_lossy(), cfg!(windows));
                     }
                 }

@@ -2688,6 +2688,7 @@ name = "lightcode-ui"
 version = "1.0.3"
 dependencies = [
  "futures",
+ "getrandom 0.4.4",
  "gpui",
  "lightcode-core",
  "lightcode-model",
