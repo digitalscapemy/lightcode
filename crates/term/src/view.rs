@@ -211,7 +211,6 @@ impl TerminalView {
                 SessionEvent::Title(t) => cx.emit(TermViewEvent::Title(t)),
                 SessionEvent::ResetTitle => cx.emit(TermViewEvent::ResetTitle),
                 SessionEvent::Bell => cx.emit(TermViewEvent::Bell),
-                SessionEvent::ClipboardStore(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             }
         }
         cx.notify();

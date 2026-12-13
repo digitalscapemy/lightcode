@@ -35,8 +35,6 @@ pub enum SessionEvent {
     Title(String),
     ResetTitle,
     Bell,
-    /// OSC 52: the program wants this text on the clipboard.
-    ClipboardStore(String),
 }
 
 #[derive(Clone)]
@@ -76,9 +74,10 @@ impl EventListener for SessionListener {
             Event::Title(t) => self.push(SessionEvent::Title(t)),
             Event::ResetTitle => self.push(SessionEvent::ResetTitle),
             Event::Bell => self.push(SessionEvent::Bell),
-            Event::ClipboardStore(_, text) => self.push(SessionEvent::ClipboardStore(text)),
-            // Reading the clipboard back (OSC 52 query) is never allowed: any
-            // program, or any file `cat` prints, could take what was copied.
+            // OSC 52 is ignored both ways, as in v1.0.3 (xterm.js without its
+            // clipboard addon). Reading would let any program, or any file
+            // `cat` prints, take what was copied; writing would let it swap
+            // the clipboard for a command the person then pastes themselves.
             _ => {}
         }
     }
@@ -385,6 +384,14 @@ mod tests {
         s.feed(b"\x1b]0;my title\x07\x07");
         assert_eq!(s.take_events(), vec![SessionEvent::Title("my title".into()), SessionEvent::Bell]);
         assert!(s.take_events().is_empty());
+    }
+
+    #[test]
+    fn osc52_cannot_touch_the_clipboard() {
+        let (s, w) = session();
+        s.feed(b"\x1b]52;c;ZXZpbA==\x07\x1b]52;c;?\x07");
+        assert!(s.take_events().is_empty());
+        assert!(w.lock().unwrap().is_empty());
     }
 
     #[test]
