@@ -111,7 +111,20 @@ fn main() {
                 })),
                 open_usage: None,
                 open_whats_new: None,
-                check_updates: None,
+                check_updates: Some(std::rc::Rc::new(|cx: &mut App| {
+                    cx.background_executor().spawn(async {
+                        if cfg!(debug_assertions) {
+                            return ui::settings::UpdateCheck::Dev;
+                        }
+                        match update::fetch_latest() {
+                            None => ui::settings::UpdateCheck::Failed("Could not reach GitHub.".into()),
+                            Some(r) if update::is_newer(&r.tag_name, env!("CARGO_PKG_VERSION")) => {
+                                ui::settings::UpdateCheck::Available(r.tag_name.trim_start_matches('v').to_string())
+                            }
+                            Some(_) => ui::settings::UpdateCheck::Latest,
+                        }
+                    })
+                })),
             }),
         );
         // Where it was last time; centred on first launch.
