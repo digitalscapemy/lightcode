@@ -85,9 +85,11 @@ fn main() {
     application().run(move |cx: &mut App| {
         ui::text_input::bind_keys(cx);
         ui::wiring::install(cx, None);
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        // Where it was last time; centred on first launch.
+        let bounds = ui::workspace::saved_window_bounds(&data_dir)
+            .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx)));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("Light Code".into()),
                 appears_transparent: true,

@@ -88,6 +88,8 @@ pub struct Workspace {
     /// The overlay drawn over everything, if any.
     pub overlay: Option<gpui::AnyView>,
     pub(crate) overlay_sub: Option<Subscription>,
+    /// The window's size, place and maximized state, saved with the layout.
+    pub(crate) window_state: Option<model::types::WindowState>,
     pub(crate) babysitter_ticking: bool,
     /// The worker strip under each orchestra lead's header.
     pub(crate) strips: HashMap<String, Entity<crate::crew_strip::CrewStrip>>,
@@ -165,6 +167,7 @@ impl Workspace {
             on_unhandled: None,
             overlay: None,
             overlay_sub: None,
+            window_state: None,
             babysitter_ticking: false,
             strips: HashMap::new(),
             toasts: Vec::new(),
@@ -172,6 +175,13 @@ impl Workspace {
             subs: HashMap::new(),
             _tasks: vec![events, saver],
         };
+        // Where the window is, kept current for the next launch.
+        let bounds_sub = cx.observe_window_bounds(window, |w, window, _| {
+            w.window_state = Some(window_state_of(window));
+            w.persist();
+        });
+        ws.subs.insert("window-bounds".into(), bounds_sub);
+        ws.window_state = Some(window_state_of(window));
         let restored = ws.state_store.load().and_then(|v| serde_json::from_value::<PersistedState>(v).ok());
         match restored {
             Some(p) if !p.tabs.is_empty() => ws.restore(p, window, cx),
@@ -181,7 +191,9 @@ impl Workspace {
     }
 
     pub(crate) fn save(&self, state: &PersistedState) {
-        if let Ok(v) = serde_json::to_value(state) {
+        let mut state = state.clone();
+        state.window = self.window_state.clone();
+        if let Ok(v) = serde_json::to_value(&state) {
             self.state_store.save(&v);
         }
     }
@@ -1206,6 +1218,33 @@ impl Workspace {
                 .on_click(cx.listener(|w, _, window, cx| crate::about::open_about(w, window, cx))),
         )
     }
+}
+
+/// The window as state.json records it: the restore size even when maximized.
+pub fn window_state_of(window: &Window) -> model::types::WindowState {
+    let (b, maximized) = match window.window_bounds() {
+        gpui::WindowBounds::Windowed(b) => (b, false),
+        gpui::WindowBounds::Maximized(b) | gpui::WindowBounds::Fullscreen(b) => (b, true),
+    };
+    model::types::WindowState {
+        width: f32::from(b.size.width).round() as f64,
+        height: f32::from(b.size.height).round() as f64,
+        x: Some(f32::from(b.origin.x).round() as f64),
+        y: Some(f32::from(b.origin.y).round() as f64),
+        maximized,
+    }
+}
+
+/// The saved window, if state.json has one, as gpui opens it.
+pub fn saved_window_bounds(data_dir: &Path) -> Option<gpui::WindowBounds> {
+    let v = StateStore::new(data_dir).load()?;
+    let w: model::types::WindowState = serde_json::from_value(v.get("window")?.clone()).ok()?;
+    if w.width < 200.0 || w.height < 150.0 {
+        return None;
+    }
+    let origin = gpui::point(px(w.x.unwrap_or(100.0) as f32), px(w.y.unwrap_or(100.0) as f32));
+    let b = Bounds::new(origin, gpui::size(px(w.width as f32), px(w.height as f32)));
+    Some(if w.maximized { gpui::WindowBounds::Maximized(b) } else { gpui::WindowBounds::Windowed(b) })
 }
 
 /// gpui's keystroke as the shortcut matcher's DOM-style key event.
