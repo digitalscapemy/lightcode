@@ -1,0 +1,16 @@
+[package]
+name = "lightcode-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "lightcode"
+path = "src/main.rs"
+
+[dependencies]
+lightcode-core = { path = "../core" }
+lightcode-model = { path = "../model" }
+lightcode-ui = { path = "../ui" }
+gpui.workspace = true
+gpui_platform = "0.3.0"

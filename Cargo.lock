@@ -2632,6 +2632,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lightcode-app"
+version = "1.0.3"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "lightcode-core",
+ "lightcode-model",
+ "lightcode-ui",
+]
+
+[[package]]
 name = "lightcode-core"
 version = "1.0.3"
 dependencies = [
@@ -2670,6 +2681,19 @@ dependencies = [
  "gpui_platform",
  "lightcode-core",
  "lightcode-model",
+]
+
+[[package]]
+name = "lightcode-ui"
+version = "1.0.3"
+dependencies = [
+ "futures",
+ "gpui",
+ "lightcode-core",
+ "lightcode-model",
+ "lightcode-term",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

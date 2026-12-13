@@ -642,7 +642,11 @@ fn paint_frame(
     for (row, segments) in frame.lines.iter().enumerate() {
         for seg in segments {
             let mut f: Font = font(FONT_FAMILY);
-            if seg.bold {
+            // Cascadia Mono is a variable font, and gpui 0.3's DirectWrite
+            // path draws its synthesized bold instance with the wrong glyphs
+            // (`HEAD -> main` came out as accented garbage). Bold still reads
+            // as bold through the bright colour it gets (frame::build).
+            if seg.bold && !cfg!(windows) {
                 f = f.bold();
             }
             if seg.italic {

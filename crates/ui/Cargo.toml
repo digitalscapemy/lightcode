@@ -1,0 +1,17 @@
+[package]
+name = "lightcode-ui"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "ui"
+
+[dependencies]
+lightcode-core = { path = "../core" }
+lightcode-model = { path = "../model" }
+lightcode-term = { path = "../term" }
+gpui.workspace = true
+futures = "0.3"
+serde_json = { version = "1", features = ["preserve_order"] }
+unicode-segmentation = "1"
