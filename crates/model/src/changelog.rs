@@ -24,10 +24,12 @@ pub const DEVELOPER: &str = "Digital Scape MY";
 /// Newest first. Add an entry on every release (see release procedure).
 pub static CHANGELOG: &[ChangelogEntry] = &[
     ChangelogEntry {
-        version: "2.0.1",
+        version: "2.0.2",
         date: "2026-12-14",
         notes: &[
+            "New: chat mode (preview). The chat button in a pane's header turns it into a conversation with Claude Code or Codex, on your own subscription. Replies stream in, every command and edit gets its own card with output or a diff, and nothing changes without your Allow. Continue in terminal carries the conversation over to the pane's shell.",
             "Mac: the downloaded app no longer opens as \"damaged\". The first time, open it with right-click, Open.",
+            "Windows: no terminal window opens next to Light Code any more, so closing one can no longer close the app. The app also has its icon again, in Explorer, the title bar and the taskbar.",
         ],
     },
     ChangelogEntry {
