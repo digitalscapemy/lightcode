@@ -1,3 +1,7 @@
+// A window app, not a console one: without this Windows opens a terminal next
+// to Light Code and closing it closes the app. Debug builds keep the console
+// for their logs. Every helper it starts goes through core::proc::hidden.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Light Code, native: one window of tabs and split terminals, with the
 //! agent features on top. Wires core (ptys, hooks, usage) to the views.
 
