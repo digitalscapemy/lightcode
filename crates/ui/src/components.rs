@@ -40,6 +40,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bu
         .text_color(fg)
         .text_size(theme::FS_MD)
         .whitespace_nowrap()
+        .cursor_pointer()
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .child(label.into())
 }
@@ -61,6 +62,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: impl Into<SharedString>) -> 
         .h(theme::BUTTON_H)
         .rounded(theme::RADIUS_MD)
         .text_color(theme::fg_muted())
+        .cursor_pointer()
         .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
         .child(glyph.into())
 }
@@ -240,6 +242,7 @@ pub fn menu(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Stateful<Div> {
         } else {
             row = row
                 .text_color(theme::fg())
+                .cursor_pointer()
                 .hover(|s| s.bg(theme::bg_hover()))
                 .on_click(move |_: &ClickEvent, w, cx| action(w, cx));
         }

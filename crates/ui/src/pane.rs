@@ -328,6 +328,7 @@ impl PaneView {
             .w(px(20.))
             .h(px(20.))
             .rounded(theme::RADIUS_SM)
+            .cursor_pointer()
             .text_color(theme::fg_muted())
             .hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg()))
             .child(crate::icons::icon_in(icon, 14., theme::fg_muted(), id, theme::fg()))

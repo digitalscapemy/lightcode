@@ -1165,6 +1165,7 @@ impl Workspace {
                     .px(px(6.))
                     .justify_center()
                     .rounded(theme::RADIUS_MD)
+                    .cursor_pointer()
                     .text_color(if on { theme::accent_hover() } else { theme::fg_muted() })
                     .when(on, |d| d.bg(theme::accent_soft()))
                     .when(!on, |d| d.hover(|s| s.bg(theme::bg_hover()).text_color(theme::fg())))
@@ -1359,7 +1360,9 @@ impl Render for Workspace {
             .child(tabbar)
             .child(row);
         if let Some(o) = self.overlay.clone() {
-            root = root.child(div().absolute().inset_0().child(o));
+            // Occluding: the mouse belongs to the overlay, so the terminal
+            // under it no longer sets its I-beam over dialogs and menus.
+            root = root.child(div().id("overlay-layer").absolute().inset_0().occlude().cursor(gpui::CursorStyle::Arrow).child(o));
         }
         if !self.toasts.is_empty() {
             let me = cx.entity().downgrade();

@@ -61,6 +61,8 @@ pub fn render_stack(toasts: &[Toast], dismiss: impl Fn(u64, &mut Window, &mut Ap
         let d1 = dismiss.clone();
         let mut row = div()
             .id(("toast", t.id))
+            .occlude()
+            .cursor(gpui::CursorStyle::Arrow)
             .flex()
             .items_start()
             .gap(theme::SPACE_3)
