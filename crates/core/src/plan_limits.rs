@@ -145,6 +145,10 @@ pub fn windows_status_line_script(dir: &Path) -> String {
         "  $psi.FileName = $env:ComSpec",
         r#"  $psi.Arguments = '/d /s /c "' + $cmd + '"'"#,
         "}",
+        // .NET Framework writes the child's stdin through Console.InputEncoding,
+        // and under code page 65001 that one starts with a byte order mark the
+        // status line would read as part of its JSON. A BOM-less UTF-8 has none.
+        "try { [Console]::InputEncoding = $utf8 } catch { }",
         "$psi.UseShellExecute = $false",
         "$psi.RedirectStandardInput = $true",
         "$psi.RedirectStandardOutput = $true",
