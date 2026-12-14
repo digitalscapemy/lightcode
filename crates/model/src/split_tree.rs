@@ -133,7 +133,7 @@ pub fn remove_pane(root: LayoutNode, target_id: &str) -> Option<LayoutNode> {
 /// Mutates and returns `to`; `from` is left alone.
 pub fn carry_node_meta<'a>(from: Option<&PaneNode>, to: &'a mut PaneNode) -> &'a mut PaneNode {
     let Some(from) = from else { return to };
-    let PaneNode { id: _, name, cwd, agent } = from;
+    let PaneNode { id: _, name, cwd, agent, chat } = from;
     if name.is_some() {
         to.name = name.clone();
     }
@@ -142,6 +142,9 @@ pub fn carry_node_meta<'a>(from: Option<&PaneNode>, to: &'a mut PaneNode) -> &'a
     }
     if agent.is_some() {
         to.agent = agent.clone();
+    }
+    if chat.is_some() {
+        to.chat = chat.clone();
     }
     to
 }
@@ -152,7 +155,7 @@ mod tests {
 
     #[test]
     fn carry_carries_every_field_across_a_reshape() {
-        let before = PaneNode { id: "p_a".into(), name: Some("n".into()), cwd: Some("/c".into()), agent: Some("gemini".into()) };
+        let before = PaneNode { id: "p_a".into(), name: Some("n".into()), cwd: Some("/c".into()), agent: Some("gemini".into()), chat: None };
         let mut after = PaneNode::new("p_a");
         assert_eq!(*carry_node_meta(Some(&before), &mut after), before);
     }

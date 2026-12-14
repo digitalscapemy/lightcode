@@ -2701,6 +2701,7 @@ dependencies = [
 name = "lightcode-app"
 version = "2.0.1"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "lightcode-core",

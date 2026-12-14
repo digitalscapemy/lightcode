@@ -308,6 +308,9 @@ impl Workspace {
                 p.set_custom_name(Some(name.clone()), cx);
             }
             p.set_agent(node.agent.clone(), cx);
+            if let Some(chat) = &node.chat {
+                p.restore_chat(chat, window, cx);
+            }
             p
         });
         let sub = cx.subscribe_in(&pane, window, |w, pane, e: &PaneEvent, window, cx| {
@@ -450,6 +453,19 @@ impl Workspace {
             }
             PaneEvent::ManualInput => self.babysitter_manual_input(id, cx),
             PaneEvent::MenuRequested(at) => crate::pane_menu::open_pane_menu(self, id, *at, window, cx),
+            PaneEvent::RunInTerminal(cmd) => self.ptys.write(id, format!("{cmd}\r").as_bytes()),
+            PaneEvent::ChatChanged => {
+                let state = self.panes.get(id).and_then(|p| p.read(cx).chat_state(cx));
+                if let Some(tab) = self.store.tab_of_pane_mut(id) {
+                    for n in split_tree::pane_nodes_mut(&mut tab.layout) {
+                        if n.id == id && n.chat != state {
+                            n.chat = state.clone();
+                        }
+                    }
+                }
+                self.persist();
+                cx.notify();
+            }
         }
     }
 

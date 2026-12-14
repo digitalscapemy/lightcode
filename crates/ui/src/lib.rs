@@ -3,6 +3,7 @@
 pub mod about;
 pub mod babysitter_ui;
 pub mod bridge;
+pub mod chat_view;
 pub mod components;
 pub mod dialogs;
 pub mod git_tree;

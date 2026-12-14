@@ -20,3 +20,4 @@ pub mod pause_guard;
 pub mod external_url;
 pub mod changelog;
 pub mod guides;
+pub mod markdown;

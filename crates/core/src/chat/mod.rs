@@ -157,7 +157,10 @@ pub fn claude_tool(name: &str, input: &Value) -> (ToolKind, String) {
         "Bash" | "PowerShell" => s("command"),
         "Edit" | "Write" | "MultiEdit" | "Read" => s("file_path"),
         "NotebookEdit" | "NotebookRead" => s("notebook_path"),
-        "Grep" | "Glob" => s("pattern"),
+        "Grep" | "Glob" => match s("path") {
+            p if p.is_empty() => s("pattern"),
+            p => format!("{} in {}", s("pattern"), p),
+        },
         "WebFetch" => s("url"),
         "WebSearch" => s("query"),
         "Task" | "Agent" => s("description"),

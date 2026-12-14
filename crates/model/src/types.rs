@@ -43,6 +43,22 @@ pub struct PaneNode {
     /// The agent this pane was opened for. None: whatever the user types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentKind>,
+    /// Chat mode in this pane, if it was opened: comes back after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<PaneChat>,
+}
+
+/// A pane's chat: which agent, which conversation to carry on, and whether
+/// the chat (rather than the terminal) was showing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneChat {
+    /// "claude" or "codex".
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub visible: bool,
 }
 
 impl PaneNode {

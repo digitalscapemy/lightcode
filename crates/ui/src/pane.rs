@@ -13,6 +13,7 @@ use gpui::{
 use model::types::Orientation;
 use term::{TermSession, TermViewEvent, TerminalView};
 
+use crate::chat_view::{ChatView, ChatViewEvent};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -31,6 +32,10 @@ pub enum PaneEvent {
     ManualInput,
     /// The ⋮ button, with where the menu should open.
     MenuRequested(gpui::Point<gpui::Pixels>),
+    /// Type this line into the pane's terminal and press Enter.
+    RunInTerminal(String),
+    /// Chat was opened, closed, or moved to another conversation.
+    ChatChanged,
 }
 
 pub struct PaneView {
@@ -49,6 +54,11 @@ pub struct PaneView {
     exited: Option<u32>,
     started: bool,
     renaming: Option<Entity<TextInput>>,
+    /// Chat mode: kept while the terminal is shown, so switching back finds
+    /// the conversation where it was.
+    chat: Option<Entity<ChatView>>,
+    chat_visible: bool,
+    chat_status: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -110,7 +120,96 @@ impl PaneView {
             exited: None,
             started: false,
             renaming: None,
+            chat: None,
+            chat_visible: false,
+            chat_status: None,
             _subs: vec![sub],
+        }
+    }
+
+    pub fn chat(&self) -> Option<&Entity<ChatView>> {
+        self.chat.as_ref()
+    }
+
+    pub fn chat_visible(&self) -> bool {
+        self.chat_visible
+    }
+
+    /// Show chat, opening one (Claude by default) the first time, or carrying
+    /// on `resume` when given.
+    pub fn open_chat(
+        &mut self,
+        agent: core_lc::chat::ChatAgent,
+        resume: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chat.is_none() || resume.is_some() {
+            let cwd = std::path::PathBuf::from(&self.cwd);
+            let view = cx.new(|cx| ChatView::new(agent, cwd, Vec::new(), resume, window, cx));
+            let sub = cx.subscribe_in(&view, window, |pane, _, e: &ChatViewEvent, window, cx| match e {
+                ChatViewEvent::ContinueInTerminal(cmd) => {
+                    pane.chat_visible = false;
+                    pane.chat_status = None;
+                    let h = pane.term.read(cx).focus_handle(cx);
+                    window.focus(&h, cx);
+                    cx.emit(PaneEvent::RunInTerminal(cmd.clone()));
+                    cx.emit(PaneEvent::ChatChanged);
+                    cx.notify();
+                }
+                ChatViewEvent::Busy(s) => {
+                    pane.chat_status = *s;
+                    cx.emit(PaneEvent::ChatChanged);
+                    cx.notify();
+                }
+                ChatViewEvent::Focused => cx.emit(PaneEvent::Focused),
+            });
+            self._subs.push(sub);
+            self.chat = Some(view);
+        }
+        self.chat_visible = true;
+        if let Some(c) = &self.chat {
+            let h = c.read(cx).focus_handle(cx);
+            window.focus(&h, cx);
+        }
+        cx.emit(PaneEvent::ChatChanged);
+        cx.notify();
+    }
+
+    /// The chat a restart brings back: built, not focused, agent not started.
+    pub fn restore_chat(&mut self, chat: &model::types::PaneChat, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = if chat.agent == "codex" { core_lc::chat::ChatAgent::Codex } else { core_lc::chat::ChatAgent::Claude };
+        let focus = window.focused(cx);
+        self.open_chat(agent, chat.session.clone(), window, cx);
+        self.chat_visible = chat.visible;
+        if let Some(f) = focus {
+            window.focus(&f, cx);
+        }
+    }
+
+    /// What to save of this pane's chat.
+    pub fn chat_state(&self, cx: &App) -> Option<model::types::PaneChat> {
+        let c = self.chat.as_ref()?.read(cx);
+        let agent = match c.agent() {
+            core_lc::chat::ChatAgent::Claude => "claude",
+            core_lc::chat::ChatAgent::Codex => "codex",
+        };
+        Some(model::types::PaneChat { agent: agent.into(), session: c.session_id().map(str::to_string), visible: self.chat_visible })
+    }
+
+    pub fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat_visible = false;
+        let h = self.term.read(cx).focus_handle(cx);
+        window.focus(&h, cx);
+        cx.emit(PaneEvent::ChatChanged);
+        cx.notify();
+    }
+
+    pub fn toggle_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat_visible {
+            self.show_terminal(window, cx);
+        } else {
+            self.open_chat(core_lc::chat::ChatAgent::Claude, None, window, cx);
         }
     }
 
@@ -182,8 +281,9 @@ impl PaneView {
         }
     }
 
+    /// Focus whichever of terminal and chat is showing.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        let h = self.term.read(cx).focus_handle(cx);
+        let h = Focusable::focus_handle(self, cx);
         window.focus(&h, cx);
     }
 
@@ -315,7 +415,20 @@ impl Render for PaneView {
                     .child(b.clone()),
             );
         }
+        if self.chat_visible
+            && let Some(s) = self.chat_status {
+                let color = if s == "needs approval" { theme::warning() } else { theme::accent() };
+                header = header.child(
+                    div().flex().items_center().gap(px(5.)).child(div().w(px(7.)).h(px(7.)).rounded_full().bg(color)).child(s),
+                );
+            }
+        let (toggle_icon, toggle_id) = if self.chat_visible { ("terminal", "pane-to-term") } else { ("chat", "pane-to-chat") };
         header = header
+            .child(
+                Self::header_button(toggle_id, toggle_icon, "Chat or terminal")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|p, _, w, cx| p.toggle_chat(w, cx))),
+            )
             .child(
                 Self::header_button("pane-menu", "more", "Pane menu")
                     .on_mouse_down(
@@ -332,8 +445,15 @@ impl Render for PaneView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::CloseRequested))),
             );
 
-        let mut body = div().relative().flex_1().min_h_0().child(self.term.clone());
-        if !self.started && self.exited.is_none() {
+        let chat = self.chat.clone().filter(|_| self.chat_visible);
+        let mut body = div().relative().flex_1().min_h_0();
+        body = match chat {
+            // Only the visible view is drawn; the terminal's state lives in
+            // its entity and its shell keeps running.
+            Some(c) => body.child(c),
+            None => body.child(self.term.clone()),
+        };
+        if !self.started && self.exited.is_none() && !self.chat_visible {
             body = body.child(
                 div()
                     .absolute()
@@ -391,7 +511,10 @@ impl Render for PaneView {
 
 impl Focusable for PaneView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.term.read(cx).focus_handle(cx)
+        match self.chat.as_ref().filter(|_| self.chat_visible) {
+            Some(c) => c.read(cx).focus_handle(cx),
+            None => self.term.read(cx).focus_handle(cx),
+        }
     }
 }
 
