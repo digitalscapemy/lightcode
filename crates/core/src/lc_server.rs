@@ -243,13 +243,13 @@ impl LcServer {
             // A socket somebody still answers on is theirs: refuse rather than
             // unlink it and leave two listeners behind one name. Only a file
             // nobody answers on is a corpse from a run killed before cleanup.
-            if let Ok(name) = self.path.as_os_str().to_fs_name::<GenericFilePath>() {
-                if Stream::connect(name).is_ok() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::AddrInUse,
-                        "another program is already listening on the lc socket",
-                    ));
-                }
+            if let Ok(name) = self.path.as_os_str().to_fs_name::<GenericFilePath>()
+                && Stream::connect(name).is_ok()
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "another program is already listening on the lc socket",
+                ));
             }
             let _ = fs::remove_file(&self.path);
         }
