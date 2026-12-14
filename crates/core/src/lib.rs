@@ -9,6 +9,7 @@ pub mod agent_hooks;
 pub mod agent_bins;
 pub mod agent_result;
 pub mod agents;
+pub mod chat;
 pub mod git;
 pub mod inherited_env;
 pub mod instance;
