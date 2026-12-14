@@ -47,9 +47,9 @@ fn mode_name(mode: PermissionMode) -> &'static str {
 #[derive(Default)]
 pub struct Claude {
     next: u64,
-    /// Open approval requests: their tool name and input, which an "allow"
-    /// sends back unchanged.
-    approvals: HashMap<String, (String, Value)>,
+    /// Open approval requests: their input, which an "allow" sends back
+    /// unchanged, and the narrow rules "allow for session" may remember.
+    approvals: HashMap<String, (Value, Vec<Value>)>,
     /// Per message, the stream indices of its text blocks in order, so the
     /// whole message lines up with what streamed.
     text_blocks: HashMap<String, Vec<u64>>,
@@ -166,7 +166,26 @@ impl Protocol for Claude {
                     let tool = str_of(r, "tool_name");
                     let input = r.get("input").cloned().unwrap_or(Value::Null);
                     let (kind, title) = claude_tool(&tool, &input);
-                    self.approvals.insert(id.clone(), (tool.clone(), input.clone()));
+                    // Only the scoped rules Claude itself proposes (this exact
+                    // command, this file), and only for this session: never a
+                    // rule that allows a whole tool.
+                    let rules: Vec<Value> = r["permission_suggestions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|s| s["type"] == "addRules" && s["behavior"] == "allow")
+                        .filter(|s| {
+                            s["rules"].as_array().is_some_and(|rs| {
+                                !rs.is_empty() && rs.iter().all(|x| x.get("ruleContent").and_then(Value::as_str).is_some_and(|c| !c.trim().is_empty()))
+                            })
+                        })
+                        .map(|s| {
+                            let mut s = s.clone();
+                            s["destination"] = json!("session");
+                            s
+                        })
+                        .collect();
+                    self.approvals.insert(id.clone(), (input.clone(), rules));
                     ev.push(ChatEvent::ApprovalNeeded { request: id, tool, kind, title, input });
                 } else {
                     // A question this host has no answer for: say so rather
@@ -195,11 +214,12 @@ impl Protocol for Claude {
     }
 
     fn decide(&mut self, request: &str, decision: Decision) -> (Vec<ChatEvent>, Vec<String>) {
-        let Some((tool, input)) = self.approvals.remove(request) else { return (vec![], vec![]) };
+        let Some((input, rules)) = self.approvals.remove(request) else { return (vec![], vec![]) };
         let answer = match decision {
             Decision::Allow => json!({"behavior": "allow", "updatedInput": input}),
-            Decision::AllowSession => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": [
-                {"type": "addRules", "rules": [{"toolName": tool}], "behavior": "allow", "destination": "session"}]}),
+            // With no scoped rule to remember, this is a plain allow.
+            Decision::AllowSession if rules.is_empty() => json!({"behavior": "allow", "updatedInput": input}),
+            Decision::AllowSession => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules}),
             Decision::Deny => json!({"behavior": "deny", "message": "The user declined this."}),
             Decision::DenyAndStop => json!({"behavior": "deny", "message": "The user declined this and stopped the turn.", "interrupt": true}),
         };
@@ -279,6 +299,28 @@ mod tests {
         assert_eq!(reply["response"]["response"]["updatedInput"]["command"], "rm a.txt");
         // Answered once only.
         assert!(p.decide("r1", Decision::Deny).1.is_empty());
+    }
+
+    #[test]
+    fn allow_for_session_remembers_only_the_scoped_rule_claude_proposed() {
+        let mut p = Claude::new();
+        p.on_line(&json!({"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"Bash",
+            "input":{"command":"rm a.txt"},"permission_suggestions":[
+                {"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"rm a.txt"}],"behavior":"allow","destination":"localSettings"},
+                {"type":"addRules","rules":[{"toolName":"Bash"}],"behavior":"allow","destination":"localSettings"},
+                {"type":"setMode","mode":"acceptEdits","destination":"session"}]}}).to_string());
+        let (_, out) = p.decide("r3", Decision::AllowSession);
+        let r: Value = serde_json::from_str(&out[0]).unwrap();
+        let perms = r["response"]["response"]["updatedPermissions"].as_array().unwrap().clone();
+        assert_eq!(perms.len(), 1);
+        assert_eq!(perms[0]["rules"][0]["ruleContent"], "rm a.txt");
+        assert_eq!(perms[0]["destination"], "session");
+
+        // Nothing scoped on offer: a plain allow, no rule at all.
+        p.on_line(&json!({"type":"control_request","request_id":"r4","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}).to_string());
+        let (_, out) = p.decide("r4", Decision::AllowSession);
+        let r: Value = serde_json::from_str(&out[0]).unwrap();
+        assert!(r["response"]["response"].get("updatedPermissions").is_none());
     }
 
     #[test]

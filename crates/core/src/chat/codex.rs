@@ -8,24 +8,41 @@ use serde_json::{Value, json};
 use super::{ChatEvent, Decision, PermissionMode, Protocol, ToolKind, clip};
 
 /// The command inside Codex's shell wrapper (`"...powershell.exe" -Command
-/// "X"`, `bash -lc 'X'`), which is what a person wants to read on the card.
+/// "X"`, `/bin/bash -lc 'X'`), for a tool card's title. Only the exact shape
+/// `<known shell> <flag> <one quoted argument>` is unwrapped; anything else is
+/// shown whole. An approval never uses this: it shows the raw command.
 pub fn unwrap_shell(cmd: &str) -> String {
+    const SHELLS: [&str; 9] = ["powershell.exe", "powershell", "pwsh.exe", "pwsh", "bash", "bash.exe", "sh", "zsh", "cmd.exe"];
     let c = cmd.trim();
-    for marker in [" -Command ", " -lc ", " -c "] {
-        if let Some(i) = c.find(marker) {
-            let head = c[..i].to_ascii_lowercase();
-            if head.contains("powershell") || head.contains("pwsh") || head.contains("bash") || head.ends_with("sh") || head.contains("cmd") {
-                let rest = c[i + marker.len()..].trim();
-                let inner = rest
-                    .strip_prefix('"')
-                    .and_then(|r| r.strip_suffix('"'))
-                    .or_else(|| rest.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')))
-                    .unwrap_or(rest);
+    for flag in [" -Command ", " -lc ", " -c "] {
+        let Some(i) = c.find(flag) else { continue };
+        let exe = c[..i].trim().trim_matches('"');
+        let base = exe.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+        if !SHELLS.contains(&base.as_str()) {
+            continue;
+        }
+        let rest = c[i + flag.len()..].trim();
+        for q in ['"', '\''] {
+            if let Some(inner) = rest.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+                // Another bare quote inside means more than one argument.
+                if inner.replace("\\\"", "").contains(q) {
+                    return c.to_string();
+                }
                 return inner.replace("\\\\", "\\").replace("\\\"", "\"");
             }
         }
     }
     c.to_string()
+}
+
+/// The per-turn form of the sandbox, so a mode change moves it together with
+/// the approval policy instead of leaving the thread's first sandbox.
+fn sandbox_policy(mode: PermissionMode) -> Value {
+    match policy(mode).1 {
+        "read-only" => json!({"type": "readOnly"}),
+        "danger-full-access" => json!({"type": "dangerFullAccess"}),
+        _ => json!({"type": "workspaceWrite"}),
+    }
 }
 
 pub fn args() -> Vec<String> {
@@ -94,7 +111,8 @@ impl Codex {
         let thread = self.thread.clone().unwrap_or_default();
         // The policy rides on every turn, so a mode changed mid-conversation
         // applies from the next message on.
-        let params = json!({"threadId": thread, "input": [{"type": "text", "text": text}], "approvalPolicy": policy(self.mode).0});
+        let params = json!({"threadId": thread, "input": [{"type": "text", "text": text}],
+            "approvalPolicy": policy(self.mode).0, "sandboxPolicy": sandbox_policy(self.mode)});
         self.call("turn/start", params, Pending::Turn)
     }
 
@@ -197,8 +215,9 @@ impl Protocol for Codex {
                         let known = self.items.get(&item).cloned();
                         known.unwrap_or((ToolKind::Edit, str_of(&p, "reason"), Value::Null))
                     } else {
-                        let cmd = unwrap_shell(&str_of(&p, "command"));
-                        (ToolKind::Command, cmd.clone(), json!({"command": cmd, "reason": p.get("reason")}))
+                        // An approval shows exactly what will run, wrapper and all.
+                        let raw = str_of(&p, "command");
+                        (ToolKind::Command, raw.clone(), json!({"command": raw, "reason": p.get("reason")}))
                     };
                     self.approvals.insert(key.clone(), id);
                     let tool = if kind == ToolKind::Edit { "edit" } else { "shell" };
@@ -400,6 +419,18 @@ mod tests {
         );
         assert_eq!(unwrap_shell("/bin/bash -lc 'ls -la'"), "ls -la");
         assert_eq!(unwrap_shell("cargo test"), "cargo test");
+        // Not a known shell, or more than one argument: shown whole.
+        assert_eq!(unwrap_shell(r#"evil.exe -c "ls""#), r#"evil.exe -c "ls""#);
+        assert_eq!(unwrap_shell(r#"bash -c "ls" "; rm -rf x""#), r#"bash -c "ls" "; rm -rf x""#);
+    }
+
+    #[test]
+    fn a_mode_change_moves_the_sandbox_with_the_next_turn() {
+        let mut c = started();
+        c.set_mode(PermissionMode::Plan);
+        let m = rpc(&c.send("hi")[0]);
+        assert_eq!(m["params"]["approvalPolicy"], "untrusted");
+        assert_eq!(m["params"]["sandboxPolicy"]["type"], "readOnly");
     }
 
     #[test]
