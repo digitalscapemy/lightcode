@@ -24,6 +24,13 @@ pub const DEVELOPER: &str = "Digital Scape MY";
 /// Newest first. Add an entry on every release (see release procedure).
 pub static CHANGELOG: &[ChangelogEntry] = &[
     ChangelogEntry {
+        version: "2.0.1",
+        date: "2026-12-14",
+        notes: &[
+            "Mac: the downloaded app no longer opens as \"damaged\". The first time, open it with right-click, Open.",
+        ],
+    },
+    ChangelogEntry {
         version: "2.0.0",
         date: "2026-12-14",
         notes: &[

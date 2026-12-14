@@ -57,8 +57,8 @@ jobs:
       matrix:
         include:
           - { name: windows, os: windows-latest, formats: nsis, glob: '*-setup.exe', asset: LightCode-Setup.exe }
-          - { name: mac-arm64, os: macos-latest, formats: dmg, glob: '*.dmg', asset: LightCode-arm64.dmg }
-          - { name: mac-x64, os: macos-15-intel, formats: dmg, glob: '*.dmg', asset: LightCode-x64.dmg }
+          - { name: mac-arm64, os: macos-latest, formats: app, glob: '*.dmg', asset: LightCode-arm64.dmg }
+          - { name: mac-x64, os: macos-15-intel, formats: app, glob: '*.dmg', asset: LightCode-x64.dmg }
     steps:
       - uses: actions/checkout@v4
       # A tag that disagrees with Cargo.toml publishes an installer that reports
@@ -79,6 +79,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-packager --locked
       - run: cargo packager --release -p lightcode-app --formats ${{ matrix.formats }}
+      # An app with no signature at all is reported as "damaged" once it has
+      # been downloaded, with no way past it but the terminal. An ad-hoc
+      # signature needs no Apple account and turns that into the ordinary
+      # "cannot be verified" prompt, which right-click, Open gets past.
+      # The DMG is made here, after signing, so it holds the signed app.
+      - name: Sign the app and make the DMG
+        if: runner.os == 'macOS'
+        run: |
+          APP="dist-native/Light Code.app"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p dmgroot
+          cp -R "$APP" dmgroot/
+          ln -s /Applications dmgroot/Applications
+          hdiutil create -volname "Light Code" -srcfolder dmgroot -ov -format UDZO dist-native/LightCode.dmg
       # Names without a version, so /releases/latest/download/<name> links keep
       # working, and with the arch in them, which the in-app updater looks for.
       - name: Name the installer
@@ -123,7 +138,7 @@ jobs:
             echo "| Mac, Apple Silicon (M1 and newer) | [LightCode-arm64.dmg]($R/LightCode-arm64.dmg) |"
             echo "| Mac, Intel | [LightCode-x64.dmg]($R/LightCode-x64.dmg) |"
             echo
-            echo "macOS 12 or newer. The macOS builds are unsigned: open the app the first time with right-click, Open, or run \`xattr -cr \"/Applications/Light Code.app\"\`."
+            echo "macOS 12 or newer. The macOS builds are not notarized by Apple: the first time, open the app with right-click, Open (or System Settings, Privacy and Security, Open Anyway). If macOS still says the app is damaged, run \`xattr -cr \"/Applications/Light Code.app\"\`."
             echo
           } > notes.md
           python3 - "$VERSION" >> notes.md <<'PY'
