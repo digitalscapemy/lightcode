@@ -1,130 +1,166 @@
 <div align="center">
 
-<img src="src/renderer/public/logo.png" alt="Light Code" width="88" />
+<img src="build/icons/256x256.png" alt="Light Code" width="96" />
 
 # Light Code
 
-**The calm cockpit for running many AI coding agents at once.**
+### The calm cockpit for running many AI coding agents at once
 
-Run Claude Code, Codex and plain shells side by side in tabs and split panes,
-see which one needs you, and give each its own git worktree. Free, with the source open to the community.
+Claude Code, Codex and plain shells side by side, in tabs and split panes.<br/>
+See which agent needs you, give each its own git worktree, and keep your machine fast while they work.
 
-[![Latest release](https://img.shields.io/github/v/release/digitalscapemy/lightcode?label=release)](https://github.com/digitalscapemy/lightcode/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/digitalscapemy/lightcode/total?label=downloads)](https://github.com/digitalscapemy/lightcode/releases)
+[![Latest release](https://img.shields.io/github/v/release/digitalscapemy/lightcode?label=release&color=4c9aff)](https://github.com/digitalscapemy/lightcode/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/digitalscapemy/lightcode/total?label=downloads&color=3fb950)](https://github.com/digitalscapemy/lightcode/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/digitalscapemy/lightcode/rust.yml?branch=main&label=build)](https://github.com/digitalscapemy/lightcode/actions/workflows/rust.yml)
 [![License: MIT + Commons Clause](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue.svg)](LICENSE)
-![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey)
+![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
+![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?logo=rust&logoColor=white)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Download](#install) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Contributing](#contributing) · [Discussions](https://github.com/digitalscapemy/lightcode/discussions)
-
-<img src="docs/images/workspace.png" alt="Light Code with four terminal panes" width="900" />
+**[⬇️ Download](#-install)** · **[✨ Features](#-features)** · **[⌨️ Shortcuts](#%EF%B8%8F-keyboard-shortcuts)** · **[🗺️ Roadmap](#%EF%B8%8F-roadmap)** · **[🤝 Contributing](#-contributing)** · **[💬 Discussions](https://github.com/digitalscapemy/lightcode/discussions)**
 
 </div>
 
-## Why Light Code
+---
 
-One agent in one terminal is easy. Six agents across four projects and two accounts is not:
-you lose track of which pane is which, which one is waiting on a permission prompt, and which
-two are quietly editing the same files.
+<table>
+<tr>
+<td align="center" width="25%">⚡<br/><b>Native</b><br/><sub>Rust and the GPU, no browser inside</sub></td>
+<td align="center" width="25%">🪶<br/><b>~65 MB</b><br/><sub>of memory with four panes open</sub></td>
+<td align="center" width="25%">📦<br/><b>~8 MB</b><br/><sub>installer, about a tenth of an Electron app</sub></td>
+<td align="center" width="25%">🔓<br/><b>Free</b><br/><sub>source open to the community</sub></td>
+</tr>
+</table>
 
-Light Code is a terminal built for that. Every pane knows its project, its branch, its agent
-and its status, and the app stays fast with sixty terminals open. It never takes over: every
-pane is a real shell, and everything Light Code adds is optional.
+## 🧭 Why Light Code
 
-## Features
+One agent in one terminal is easy. Six agents across four projects and two accounts is not.
+You lose track of which pane is which, which one is stuck on a permission prompt, and which two
+are quietly editing the same files.
 
-### A workspace that scales
+Light Code is a terminal built for exactly that. Every pane knows its **project**, its
+**branch**, its **agent** and its **status**. It never takes over: every pane is a real shell,
+and everything Light Code adds is optional. Close the extras and it is simply a very fast
+terminal.
 
-- **Tabs and split panes**, with layout presets from 1 to 16 panes and full tab names that never
-  get cut off. Tabs that do not fit are one click away in the overflow list.
-- **Command palette** (`Ctrl+Shift+P`, `⌘K` on macOS): find any command, tab or saved project by
-  typing a few letters.
-- **Fast with many panes**: background tabs do not repaint, and a saved workspace of 60 terminals
-  opens with the visible tab first and the rest following in the background.
+> **2.0 is a ground-up rewrite.** Light Code is now a native app written in Rust. It starts
+> faster, uses a fraction of the memory, and the installer is a tenth of the size. Your tabs,
+> layouts, shortcuts and settings come with you on first launch.
 
-<img src="docs/images/palette.png" alt="Command palette" width="720" />
+## ✨ Features
 
-### Built for agents
+### 🪟 A workspace that scales
 
-- **Live status on every pane and tab**: working, waiting for you, or waiting for a permission
-  prompt. `Ctrl+Shift+J` jumps to the pane that needs you.
-- **`lc`, the agent CLI**: lets an agent drive other panes (read, send, ask, wait), with
-  guards against answering a permission prompt by accident.
-- **Runs Claude Code and Codex in any pane**, plus plain shells; Gemini support is experimental.
+| | |
+| --- | --- |
+| **Tabs and split panes** | Layout presets from 1 to 16 panes. Drag tabs to reorder them, rename panes, maximize one with a keystroke. |
+| **Command palette** | `Ctrl+Shift+P` (`⌘K` on macOS) finds any command, tab or saved project in a few letters. |
+| **Remembers everything** | Tabs, splits, folders, pane names and window size are back exactly as you left them. |
+| **Real shells** | PowerShell, cmd, bash or zsh, with full colour, mouse, links and scrollback. |
 
-### Know what is happening
+### 🤖 Built for agents
 
-- **Token usage per pane**, and **live plan limits per Claude account**: how much of the current
-  session and of the week is used, and when each resets, the same numbers as `/usage`.
-- **Worktrees panel**: every branch and worktree, how far it is from main, and which pane is in it.
-- **Shared-folder warning** when two agents run unattended in the same working tree.
+| | |
+| --- | --- |
+| **Live status everywhere** | Every pane and tab shows working, waiting for you, or waiting on a permission prompt. `Ctrl+Shift+J` jumps straight to the one that needs you. |
+| **`lc`, the agent CLI** | Lets an agent read, message and wait on other panes, with guards so it never answers a permission prompt by accident. |
+| **Any agent** | Claude Code and Codex in any pane, plus plain shells. Gemini support is experimental. |
+| **Paste and drop** | Paste a screenshot straight into Claude, drag files in to type their paths safely quoted. |
 
-<img src="docs/images/usage.png" alt="Token usage per account" width="720" />
+### 💬 Chat mode <sup>new, in development</sup>
 
-### Projects and accounts, one click away
+Switch any pane from terminal to a **chat with Claude or Codex**, on your own subscription,
+no API key needed.
 
-- **Projects** show as cards, grouped by category. Click one to open it in a new tab, or type its
-  name in any pane to jump there. Search, add and edit right in the grid.
-- **Accounts for Claude, Codex and Antigravity**, each in its own folder. Click an account to
-  start it in a new tab, or type its name in any pane. Claude and Codex keep each login fully
-  apart. Antigravity keeps settings and conversations apart, but its Google login is shared,
-  because Antigravity stores it in the system credential store.
+- **Streaming replies** with formatted text, lists and code.
+- **A card for every tool call**: commands with their output, file edits as red and green diffs.
+- **Approve before anything changes**: Allow, Allow for this session, or Deny, right in the chat.
+- **Modes**: Ask, Accept edits, Plan (read only) and Full access, switchable mid-conversation.
+- **Continue in terminal** carries the same conversation over to the pane's shell, and chats
+  come back after a restart.
+
+### 📊 Know what is happening
+
+| | |
+| --- | --- |
+| **Usage and plan limits** | Token usage per pane, and live plan limits per Claude account: how much of the session and the week is used, and when each resets. |
+| **Worktrees panel** | Every branch and worktree, how far it is from main, and which pane is working in it. |
+| **Shared-folder warning** | Tells you when two agents run unattended in the same working tree. |
+
+### 🗂️ Projects and accounts, one click away
+
+- **Projects** as cards, grouped by category. Click one to open it in a new tab, or type its name
+  in any pane to jump there.
+- **Accounts for Claude, Codex and Antigravity**, each in its own folder. Click one to start it,
+  or type its name in any pane. Claude and Codex keep each login fully apart.
 - Both are written to your shell profile, so they work in any terminal, not only Light Code.
 
-<img src="docs/images/accounts.png" alt="Accounts for Claude, Codex and Antigravity" width="720" />
+### 🛠️ Settings and setup that help instead of failing
 
-### Settings and setup that help instead of failing
+- **One Settings page** for text size, git auto-fetch, the `lc` CLI, projects, accounts, updates
+  and what is installed.
+- **Installation check** for Claude Code, Codex, the Antigravity CLI, Docker and WSL, with
+  versions. All optional; a missing one installs with one click, in a tab you can watch.
+- **Permission checks** with step-by-step guides for the fixes only you can make, such as the
+  PowerShell execution policy or Controlled folder access.
 
-- **Settings** (the gear in the toolbar) gathers everything in one place: terminal text size, git
-  auto-fetch, the `lc` agent CLI, projects and accounts, updates, and what is installed.
-- **Installation** checks Claude Code, Codex, the Antigravity CLI, Docker and, on Windows, WSL,
-  and shows their versions. All of them are optional. A missing one installs with one click, using
-  the vendor's official command in a new tab you can watch.
-- **Permission checks** for everything Light Code needs, such as writing your shortcuts to
-  `$PROFILE`, with step-by-step guides for the fixes only you can make (execution policy,
-  Controlled folder access, PATH after an install).
+## 🏗️ How it is built
 
-<img src="docs/images/settings.png" alt="Settings, Installation" width="720" />
+```mermaid
+flowchart LR
+    subgraph App["Light Code (one native process)"]
+        UI["UI<br/>gpui, GPU drawn"]
+        Term["Terminals<br/>alacritty_terminal"]
+        Core["Core<br/>ptys, git, usage, hooks"]
+        Chat["Chat engine<br/>stream-json / app-server"]
+    end
+    UI --- Term
+    UI --- Core
+    UI --- Chat
+    Core --> Shells["Your shells<br/>PowerShell, bash, zsh"]
+    Chat --> Agents["Claude Code / Codex<br/>on your own login"]
+    LC["lc CLI"] <-->|local socket| Core
+```
 
-### And the details
+Everything runs on your machine. Agents use your own Claude and Codex logins; Light Code never
+sees or stores an API key.
 
-Ctrl+click links to open them in your browser, paste screenshots straight into Claude, drag files
-in to type their paths, and automatic updates.
-
-## Install
+## 📥 Install
 
 Each link always serves the newest release.
 
 | Your machine | Download |
 | --- | --- |
-| Windows 10 or 11 | [LightCode-Setup.exe](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-Setup.exe) |
-| Mac with Apple Silicon (M1 or newer) | [LightCode-arm64.dmg](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-arm64.dmg) |
-| Mac with Intel | [LightCode-x64.dmg](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-x64.dmg) |
+| 🪟 Windows 10 or 11 | [**LightCode-Setup.exe**](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-Setup.exe) |
+| 🍎 Mac with Apple Silicon (M1 or newer) | [**LightCode-arm64.dmg**](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-arm64.dmg) |
+| 🍏 Mac with Intel | [**LightCode-x64.dmg**](https://github.com/digitalscapemy/lightcode/releases/latest/download/LightCode-x64.dmg) |
+| 🐧 Linux | [Build from source](#-build-from-source) for now |
 
 Not sure which Mac you have? Apple menu, **About This Mac**: "Chip: Apple M..." means Apple
 Silicon, "Processor: Intel" means Intel. macOS 12 Monterey or newer is required.
 
-Light Code is not code-signed yet, so both systems warn you the first time:
+<details>
+<summary><b>First launch: the security warning</b></summary>
+
+Light Code is not code-signed yet, so both systems warn you the first time.
 
 - **Windows**: on the blue "Windows protected your PC" screen, click **More info**, then
   **Run anyway**.
-- **macOS**: drag Light Code to Applications, then **right-click** it and choose **Open**. If macOS
-  still refuses, use **System Settings, Privacy & Security, Open Anyway**, or run once in Terminal:
+- **macOS**: drag Light Code to Applications, then **right-click** it and choose **Open**. If
+  macOS says the app is damaged or still refuses, run this once in Terminal:
 
   ```sh
   xattr -cr "/Applications/Light Code.app"
   ```
 
-After that Light Code updates itself. On Windows updates install in place; on macOS you are
-notified and the right `.dmg` opens for you.
+</details>
 
-Light Code works as a plain terminal on its own. Agent features need an agent CLI:
-open **Settings, Installation** (the gear in the toolbar) to check and install them, along with
-WSL and Docker if you want them. Every one is optional.
+Light Code tells you when a new version is out. It works as a plain terminal on its own; agent
+features need an agent CLI, which **Settings, Installation** checks and installs for you.
 
-## Keyboard shortcuts
+## ⌨️ Keyboard shortcuts
 
-`Mod` is `Ctrl` on Windows and `⌘` on macOS. Press `Mod+Shift+/` in the app for the full list.
+`Mod` is `Ctrl` on Windows and Linux, `⌘` on macOS. Press `Mod+Shift+/` in the app for the full list.
 
 | Action | Shortcut |
 | --- | --- |
@@ -140,10 +176,22 @@ WSL and Docker if you want them. Every one is optional.
 | Worktrees panel | `Mod+Shift+G` |
 | Text size | `Mod+=` / `Mod+-` / `Mod+0` |
 
-Every shortcut uses `Mod+Shift` or `Mod+Alt`, so the keys your shell and agent need (such as
-`Ctrl+C`, `Ctrl+K` and `Ctrl+R`) always reach the terminal.
+Every shortcut uses `Mod+Shift` or `Mod+Alt`, so the keys your shell and agent rely on, such as
+`Ctrl+C`, `Ctrl+K` and `Ctrl+R`, always reach the terminal.
 
-## Build from source
+## 🗺️ Roadmap
+
+- [x] Native rewrite in Rust (2.0)
+- [x] Live agent status, `lc` CLI, usage and plan limits, worktrees
+- [x] Chat mode for Claude Code and Codex, with approvals and diffs
+- [ ] Chat: queued follow-ups, images, conversation history
+- [ ] Remote control from your phone: pair with a QR code, end-to-end encrypted relay
+- [ ] Light Code for iOS and Android
+- [ ] Linux installers
+
+Ideas and votes are welcome in [Discussions](https://github.com/digitalscapemy/lightcode/discussions).
+
+## 🧑‍💻 Build from source
 
 You need [Rust](https://rustup.rs) (stable) and Git. On Windows, the MSVC build tools
 (Visual Studio Build Tools, "Desktop development with C++").
@@ -161,37 +209,48 @@ cargo run -p lightcode-app
 | `cargo clippy --workspace --tests` | Lints |
 | `cargo packager --release -p lightcode-app` | Build an installer for the platform you are on |
 
-Native, with no web view: [gpui](https://www.gpui.rs) draws the window,
-[alacritty_terminal](https://github.com/alacritty/alacritty) parses the terminals and
-[portable-pty](https://github.com/wezterm/wezterm) runs the shells.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, the house rules and the release
-process.
+| Crate | Role |
+| --- | --- |
+| `crates/app` | The `lightcode` binary: start-up, wiring, updates |
+| `crates/ui` | Every view: workspace, panes, chat, palette, settings |
+| `crates/term` | The terminal widget on alacritty_terminal |
+| `crates/core` | Ptys, shells, git, usage, hooks, the chat engine, the `lc` server |
+| `crates/model` | Pure app logic, fully unit tested |
+| `crates/lc` | The `lc` agent CLI |
 
-## Contributing
+Built on [gpui](https://www.gpui.rs), [alacritty_terminal](https://github.com/alacritty/alacritty)
+and [portable-pty](https://github.com/wezterm/wezterm). See [CONTRIBUTING.md](CONTRIBUTING.md) for
+the house rules and the release process.
+
+## 🤝 Contributing
 
 Light Code is built in the open and contributions are very welcome, from a typo fix to a new feature.
 
-- **Found a bug?** [Open an issue](https://github.com/digitalscapemy/lightcode/issues/new/choose)
+- 🐛 **Found a bug?** [Open an issue](https://github.com/digitalscapemy/lightcode/issues/new/choose)
   with what you did, what you expected and what happened.
-- **Have an idea or a question?** Start a thread in
+- 💡 **Have an idea or a question?** Start a thread in
   [Discussions](https://github.com/digitalscapemy/lightcode/discussions).
-- **Want to code?** Read [CONTRIBUTING.md](CONTRIBUTING.md), then look for issues labelled
+- 🧑‍💻 **Want to code?** Read [CONTRIBUTING.md](CONTRIBUTING.md), then look for
   [`good first issue`](https://github.com/digitalscapemy/lightcode/labels/good%20first%20issue)
   or [`help wanted`](https://github.com/digitalscapemy/lightcode/labels/help%20wanted).
-- **Using Light Code in your work?** Tell us in Discussions; it helps decide what to build next.
+- 🏢 **Using Light Code at work?** Tell us in Discussions; it helps decide what to build next.
 
 Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see
 [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
-If Light Code saves you time, a star on GitHub helps other people find it.
+<div align="center">
 
-## License
+**If Light Code saves you time, a ⭐ on GitHub helps other people find it.**
+
+</div>
+
+## 📄 License
 
 [MIT with the Commons Clause](LICENSE) © 2026 Digital Scape MY
 
 Light Code is free for everyone to use, including at work, and you may read, change and share
-the code. What the Commons Clause adds is one limit: you may not sell it. That means no selling
-Light Code or a modified copy, and no paid product or service whose value comes entirely or
+the code. The Commons Clause adds one limit: you may not sell it. That means no selling Light
+Code or a modified copy, and no paid product or service whose value comes entirely or
 substantially from it. It is made for the community, not to be resold.
 
 Versions up to and including 1.0.1 were released under the plain MIT licence, and those copies
