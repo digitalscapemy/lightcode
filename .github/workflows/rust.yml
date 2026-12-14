@@ -1,6 +1,7 @@
-# The native (Rust) build on feat/rust: tests and clippy on Windows, macOS
-# (Apple Silicon and Intel) and Linux, plus installers as artifacts on demand.
-# The Electron release flow (build.yml) is untouched.
+# The native (Rust) build: tests and clippy on Windows, macOS (Apple Silicon
+# and Intel) and Linux on every push.
+# - Push a v* tag -> builds the installers AND publishes the GitHub Release.
+# - Manual run    -> installers as artifacts only when asked (no release).
 name: Rust
 
 on:
@@ -11,7 +12,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [feat/rust]
+    branches: [main, feat/rust]
+    tags: ['v*']
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/rust.yml']
 
 permissions:
@@ -47,23 +49,102 @@ jobs:
 
   package:
     name: Package (${{ matrix.name }})
-    if: github.event_name == 'workflow_dispatch' && inputs.package
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.package)
     needs: check
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: windows, os: windows-latest, formats: nsis }
-          - { name: mac-arm64, os: macos-latest, formats: dmg }
-          - { name: mac-x64, os: macos-15-intel, formats: dmg }
+          - { name: windows, os: windows-latest, formats: nsis, glob: '*-setup.exe', asset: LightCode-Setup.exe }
+          - { name: mac-arm64, os: macos-latest, formats: dmg, glob: '*.dmg', asset: LightCode-arm64.dmg }
+          - { name: mac-x64, os: macos-15-intel, formats: dmg, glob: '*.dmg', asset: LightCode-x64.dmg }
     steps:
       - uses: actions/checkout@v4
+      # A tag that disagrees with Cargo.toml publishes an installer that reports
+      # the old version, so every installed app thinks it is already up to date.
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$TAG" != "$VER" ]; then
+            echo "::error::Tag v$TAG does not match Cargo.toml version $VER."
+            exit 1
+          fi
+          grep -q "version: \"$VER\"" crates/model/src/changelog.rs \
+            || echo "::warning::No changelog entry for $VER in crates/model/src/changelog.rs."
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-packager --locked
       - run: cargo packager --release -p lightcode-app --formats ${{ matrix.formats }}
+      # Names without a version, so /releases/latest/download/<name> links keep
+      # working, and with the arch in them, which the in-app updater looks for.
+      - name: Name the installer
+        shell: bash
+        run: |
+          mkdir -p upload
+          f=$(ls dist-native/${{ matrix.glob }} | head -1)
+          cp "$f" "upload/${{ matrix.asset }}"
+          ls -la upload
       - uses: actions/upload-artifact@v4
         with:
           name: lightcode-native-${{ matrix.name }}
-          path: dist-native/*
+          path: upload/*
+
+  release:
+    name: Publish release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      # The notes come from crates/model/src/changelog.rs, the same table the
+      # About dialog shows. The updater reads the "- " lines back as the notes,
+      # so nothing else in the body may start with "- ".
+      - name: Compose release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          R="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          {
+            echo "### Download"
+            echo
+            echo "| Your machine | File |"
+            echo "| --- | --- |"
+            echo "| Windows 10/11 | [LightCode-Setup.exe]($R/LightCode-Setup.exe) |"
+            echo "| Mac, Apple Silicon (M1 and newer) | [LightCode-arm64.dmg]($R/LightCode-arm64.dmg) |"
+            echo "| Mac, Intel | [LightCode-x64.dmg]($R/LightCode-x64.dmg) |"
+            echo
+            echo "macOS 12 or newer. The macOS builds are unsigned: open the app the first time with right-click, Open, or run \`xattr -cr \"/Applications/Light Code.app\"\`."
+            echo
+          } > notes.md
+          python3 - "$VERSION" >> notes.md <<'PY'
+          import re, sys
+          v = sys.argv[1]
+          src = open('crates/model/src/changelog.rs', encoding='utf-8').read()
+          m = re.search(r'version:\s*"%s".*?notes:\s*&\[(.*?)\n\s*\],' % re.escape(v), src, re.S)
+          if m:
+              print("### What's new in %s\n" % v)
+              for n in re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)):
+                  print('- ' + n.replace('\\"', '"').replace('\\\\', '\\'))
+          PY
+          cat notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p upload
+          find artifacts -type f -exec cp -n {} upload/ \;
+          ls -la upload
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md \
+            || gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" upload/* --clobber
