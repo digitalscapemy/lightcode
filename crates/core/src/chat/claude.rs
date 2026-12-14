@@ -24,9 +24,8 @@ pub fn args(mode: PermissionMode, resume: Option<&str>, model: Option<&str>) -> 
     .iter()
     .map(|s| s.to_string())
     .collect();
-    if let Some(id) = resume {
-        a.push("--resume".into());
-        a.push(id.into());
+    if let Some(id) = resume.filter(|id| super::valid_session_id(id)) {
+        a.push(format!("--resume={id}"));
     }
     if let Some(m) = model {
         a.push("--model".into());
@@ -352,7 +351,8 @@ mod tests {
     fn resume_and_model_go_on_the_command_line() {
         let a = args(PermissionMode::Plan, Some("abc"), Some("haiku"));
         assert!(a.windows(2).any(|w| w == ["--permission-mode", "plan"]));
-        assert!(a.windows(2).any(|w| w == ["--resume", "abc"]));
+        assert!(a.iter().any(|x| x == "--resume=abc"));
+        assert!(!args(PermissionMode::Ask, Some("--settings=evil"), None).iter().any(|x| x.contains("evil")));
         assert!(a.windows(2).any(|w| w == ["--model", "haiku"]));
     }
 }

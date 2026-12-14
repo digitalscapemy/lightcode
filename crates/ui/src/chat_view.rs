@@ -133,14 +133,15 @@ impl ChatView {
                 }
             }
         });
-        let resuming = resume.is_some();
+        let resuming = resume.as_deref().is_some_and(core_lc::chat::valid_session_id);
         let mut v = ChatView {
             agent,
             cwd,
             mode: PermissionMode::Ask,
             env,
             session: None,
-            session_id: resume,
+            // A saved id that is not a plain session id is dropped, not used.
+            session_id: resume.filter(|id| core_lc::chat::valid_session_id(id)),
             model: None,
             items: Vec::new(),
             busy: false,
@@ -260,7 +261,7 @@ impl ChatView {
     }
 
     pub fn continue_in_terminal(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.session_id.clone() else {
+        let Some(cmd) = self.session_id.as_deref().and_then(|id| self.agent.resume_command(id)) else {
             self.items.push(Item::Notice { error: false, text: "Send a message first: there is no conversation to carry over yet.".into() });
             cx.notify();
             return;
@@ -269,7 +270,7 @@ impl ChatView {
         // would interleave.
         self.session = None;
         self.set_busy(false, cx);
-        cx.emit(ChatViewEvent::ContinueInTerminal(self.agent.resume_command(&id)));
+        cx.emit(ChatViewEvent::ContinueInTerminal(cmd));
     }
 
     fn set_mode(&mut self, mode: PermissionMode, cx: &mut Context<Self>) {
@@ -313,7 +314,7 @@ impl ChatView {
     fn apply(&mut self, e: ChatEvent, cx: &mut Context<Self>) {
         match e {
             ChatEvent::Started { session_id, model } => {
-                self.session_id = Some(session_id);
+                self.session_id = core_lc::chat::valid_session_id(&session_id).then_some(session_id);
                 self.model = model;
             }
             ChatEvent::TextDelta { id, text } => {

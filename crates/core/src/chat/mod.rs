@@ -33,13 +33,29 @@ impl ChatAgent {
         }
     }
 
-    /// The command a terminal runs to carry this conversation on there.
-    pub fn resume_command(self, session_id: &str) -> String {
-        match self {
+    /// The command a terminal runs to carry this conversation on there, or
+    /// None for an id that is not a plain session id: it is typed into a
+    /// shell, so nothing else may get through.
+    pub fn resume_command(self, session_id: &str) -> Option<String> {
+        if !valid_session_id(session_id) {
+            return None;
+        }
+        Some(match self {
             ChatAgent::Claude => format!("claude --resume {session_id}"),
             ChatAgent::Codex => format!("codex resume {session_id}"),
-        }
+        })
     }
+}
+
+/// A conversation id as the agents make them (UUIDs and the like): letters,
+/// digits, dashes and underscores, not starting with a dash. Ids come back
+/// from the saved layout, so they are checked before reaching a command line
+/// or a shell.
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.starts_with('-')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 /// How much the agent may do without asking.
@@ -167,4 +183,19 @@ pub fn claude_tool(name: &str, input: &Value) -> (ToolKind, String) {
         _ => String::new(),
     };
     (kind, if title.is_empty() { name.to_string() } else { title })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_session_ids_reach_a_command_line() {
+        assert!(valid_session_id("4afedcd7-1b91-49f2-89c2-d56698f38175"));
+        for bad in ["", "-x", "a b", "a;rm -rf /", "a`b`", "$(x)", "a\nb", "--settings=x"] {
+            assert!(!valid_session_id(bad), "{bad}");
+        }
+        assert_eq!(ChatAgent::Claude.resume_command("abc-1").as_deref(), Some("claude --resume abc-1"));
+        assert_eq!(ChatAgent::Codex.resume_command("x; calc"), None);
+    }
 }

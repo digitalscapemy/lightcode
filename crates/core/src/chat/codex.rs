@@ -90,7 +90,7 @@ impl Codex {
             cwd: cwd.into(),
             model: model.map(str::to_string),
             mode,
-            resume: resume.map(str::to_string),
+            resume: resume.filter(|id| super::valid_session_id(id)).map(str::to_string),
             next: 0,
             pending: HashMap::new(),
             thread: None,
